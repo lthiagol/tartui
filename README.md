@@ -1,8 +1,8 @@
 # tartui
 
 Terminal UI for local [Tart](https://github.com/cirruslabs/tart) VMs. Go and the
-Charm stack (Bubble Tea, Bubbles, Lip Gloss). Same features as the shell
-`tart-manager`, plus a layout that works on a phone.
+Charm stack (Bubble Tea, Bubbles, Lip Gloss). Started as a port of a zsh
+`tart-manager` script, with a layout that also works on a phone.
 
 ![Wide layout: machine list beside the running VM's card](docs/screenshots/wide-running.png)
 
@@ -35,8 +35,9 @@ have no real process to measure.
     ./bin/tartui unlock <vm>  # clear a stale disk lock
     ./bin/tartui help
 
-Needs `tart` on PATH, or set `TART=/path/to/tart`. Environment variables match
-`tart-manager`. Settings and profiles live in `~/.config/tartui`; logs in
+Needs `tart` on PATH, or set `TART=/path/to/tart`. Optional environment
+variables are listed in `tartui help` (the `TART_MANAGER_*` names are kept from
+the original script). Settings and profiles live in `~/.config/tartui`; logs in
 `~/Library/Logs/tartui/`. An empty environment variable counts as unset.
 
 ## Profiles
@@ -156,7 +157,5 @@ CLI, the process table, the lock state and the clock.
 
 ## Notes
 
-- The shell version's help text shows `large 4 8` in its example profiles file,
-  but its built-in default is `large 6 6`. tartui uses the built-in default.
 - Not yet checked on real hardware: a real Tart on macOS (start, suspend,
   stale-lock recovery) and taps from a phone.

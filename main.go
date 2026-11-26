@@ -1,4 +1,4 @@
-// tartui: a terminal UI for local Tart VMs. Same features as tart-manager.
+// tartui: a terminal UI for local Tart VMs.
 package main
 
 import (

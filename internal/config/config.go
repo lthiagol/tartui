@@ -1,5 +1,5 @@
-// Package config keeps the per-VM settings and resource profiles. The files
-// and formats follow the tart-manager shell script.
+// Package config keeps the per-VM settings and resource profiles in
+// ~/.config/tartui.
 package config
 
 import (

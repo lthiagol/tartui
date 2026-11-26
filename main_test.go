@@ -12,7 +12,7 @@ import (
 )
 
 // TestEmptyEnvironmentIsUnset pins F11: an empty TART, TART_HOME or
-// TART_MANAGER_* variable means the default, as in tart-manager.
+// TART_MANAGER_* variable means the default.
 func TestEmptyEnvironmentIsUnset(t *testing.T) {
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "tart"), []byte("#!/bin/sh\n"), 0o755); err != nil {
