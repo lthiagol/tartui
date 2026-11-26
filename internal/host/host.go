@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -70,8 +71,10 @@ func (System) FindProcesses(substr string) []Process {
 	return procs
 }
 
+// Command asks for -ww: without a terminal, ps cuts the command column at 79
+// columns, which would hide the VM name at the end of a long tart run line.
 func (System) Command(pid int) string {
-	out, err := output("ps", "-p", strconv.Itoa(pid), "-o", "command=")
+	out, err := output("ps", "-ww", "-p", strconv.Itoa(pid), "-o", "command=")
 	if err != nil {
 		return ""
 	}
@@ -145,20 +148,46 @@ func sysctl(key string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
+// totalsCache holds the host's totals. They do not change while tartui runs,
+// and the UI asks for them on every frame, so they are read once.
+type totalsCache struct {
+	once sync.Once
+	cpus int
+	mem  uint64
+}
+
+var totals totalsCache
+
+// load reads the totals on first use. TARTUI_HOST_CPUS and
+// TARTUI_HOST_MEM_GIB, when set to a positive integer, replace sysctl: the
+// mock uses them to act like a Mac host on Linux.
+func (c *totalsCache) load() {
+	c.once.Do(func() {
+		if n, ok := positiveEnv("TARTUI_HOST_CPUS"); ok {
+			c.cpus = int(n)
+		} else if s, err := sysctl("hw.ncpu"); err == nil {
+			c.cpus, _ = strconv.Atoi(s)
+		}
+		if n, ok := positiveEnv("TARTUI_HOST_MEM_GIB"); ok {
+			c.mem = uint64(n) << 30
+		} else if s, err := sysctl("hw.memsize"); err == nil {
+			c.mem, _ = strconv.ParseUint(s, 10, 64)
+		}
+	})
+}
+
+func positiveEnv(key string) (int64, bool) {
+	n, err := strconv.ParseInt(os.Getenv(key), 10, 64)
+	return n, err == nil && n > 0
+}
+
+// CPUs and MemBytes are 0 when the totals cannot be read.
 func (System) CPUs() int {
-	s, err := sysctl("hw.ncpu")
-	if err != nil {
-		return 0
-	}
-	n, _ := strconv.Atoi(s)
-	return n
+	totals.load()
+	return totals.cpus
 }
 
 func (System) MemBytes() uint64 {
-	s, err := sysctl("hw.memsize")
-	if err != nil {
-		return 0
-	}
-	n, _ := strconv.ParseUint(s, 10, 64)
-	return n
+	totals.load()
+	return totals.mem
 }

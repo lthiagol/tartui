@@ -49,6 +49,11 @@ Logs: ~/Library/Logs/tartui/<name>.log
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		// A non-zero status from a subcommand is its whole answer: no message.
+		var status exitError
+		if errors.As(err, &status) {
+			os.Exit(int(status))
+		}
 		fmt.Fprintln(os.Stderr, "tartui:", err)
 		os.Exit(1)
 	}
@@ -133,14 +138,27 @@ func buildManager() (*manager.Manager, error) {
 	if err != nil {
 		return nil, err
 	}
+	// host.System reads these; checked here so a typo is reported.
+	for _, key := range []string{"TARTUI_HOST_CPUS", "TARTUI_HOST_MEM_GIB"} {
+		if _, err := envInt(key, 0, 1); err != nil {
+			return nil, err
+		}
+	}
 
-	netMode := envOr("TART_NET_MODE", "bridged")
+	// Unlike the variables above, an empty network variable is an error.
+	netMode, ok := os.LookupEnv("TART_NET_MODE")
+	if !ok {
+		netMode = "bridged"
+	}
 	if netMode != "bridged" && netMode != "shared" {
 		return nil, errors.New("TART_NET_MODE must be 'bridged' or 'shared'")
 	}
 	netBridged := ""
 	if netMode == "bridged" {
-		netBridged = envOr("TART_NET_BRIDGED", "en0")
+		netBridged, ok = os.LookupEnv("TART_NET_BRIDGED")
+		if !ok {
+			netBridged = "en0"
+		}
 		if netBridged == "" {
 			return nil, errors.New("TART_NET_BRIDGED must not be empty (use TART_NET_MODE=shared for NAT)")
 		}
@@ -170,16 +188,18 @@ func buildManager() (*manager.Manager, error) {
 	return mgr, nil
 }
 
+// envOr returns the variable's value, or def when it is unset or empty.
 func envOr(key, def string) string {
-	if v, ok := os.LookupEnv(key); ok {
+	if v := os.Getenv(key); v != "" {
 		return v
 	}
 	return def
 }
 
+// envInt returns the variable as an integer, or def when it is unset or empty.
 func envInt(key string, def, min int) (int, error) {
-	v, ok := os.LookupEnv(key)
-	if !ok {
+	v := os.Getenv(key)
+	if v == "" {
 		return def, nil
 	}
 	n, err := strconv.Atoi(v)
@@ -246,8 +266,8 @@ func resources(mgr *manager.Manager, out io.Writer) error {
 		fmt.Fprintf(out, "%-18s %-10s %-8s %5s %9s %9s %9s\n", v.Name, v.State, profile, cpu, mem, hcpu, hmem)
 	}
 	fmt.Fprintln(out)
-	fmt.Fprintf(out, "Running VMs are given %d of %d host CPUs and %s of %s memory.\n",
-		allocCPU, mgr.Host.CPUs(), manager.FormatBytes(allocMem), manager.FormatBytes(mgr.Host.MemBytes()))
+	fmt.Fprintf(out, "Running VMs are given %d of %s host CPUs and %s of %s memory.\n",
+		allocCPU, manager.CPUTotal(mgr.Host.CPUs()), manager.FormatBytes(allocMem), manager.MemTotal(mgr.Host.MemBytes()))
 	return nil
 }
 

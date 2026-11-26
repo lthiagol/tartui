@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -482,14 +483,31 @@ type Budget struct {
 	Over     bool
 }
 
+// CPUTotal is a host CPU count, or "unknown" when it could not be read.
+func CPUTotal(n int) string {
+	if n == 0 {
+		return "unknown"
+	}
+	return strconv.Itoa(n)
+}
+
+// MemTotal is a host memory size, or "unknown" when it could not be read.
+func MemTotal(b uint64) string {
+	if b == 0 {
+		return "unknown"
+	}
+	return FormatBytes(b)
+}
+
 // Message is the warning shown when Over is set.
 func (b Budget) Message() string {
-	return fmt.Sprintf("Running VMs would get %d of %d CPUs and %s of %s memory.",
-		b.UsedCPUs, b.HostCPUs, FormatBytes(b.UsedMem), FormatBytes(b.HostMem))
+	return fmt.Sprintf("Running VMs would get %d of %s CPUs and %s of %s memory.",
+		b.UsedCPUs, CPUTotal(b.HostCPUs), FormatBytes(b.UsedMem), MemTotal(b.HostMem))
 }
 
 // CheckBudget reports whether booting name with cpus and mem would exceed
-// the host's CPUs minus two, or 75% of its memory.
+// the host's CPUs minus two, or 75% of its memory. It never reports an
+// overrun while either host total is unknown (0).
 func (m *Manager) CheckBudget(name string, cpus int, mem uint64) (Budget, error) {
 	vms, err := m.List()
 	if err != nil {
@@ -503,7 +521,9 @@ func (m *Manager) CheckBudget(name string, cpus int, mem uint64) (Budget, error)
 		b.UsedCPUs += v.CPUs
 		b.UsedMem += v.MemBytes
 	}
-	b.Over = b.UsedCPUs > b.HostCPUs-2 || b.UsedMem*4 > b.HostMem*3
+	if b.HostCPUs > 0 && b.HostMem > 0 {
+		b.Over = b.UsedCPUs > b.HostCPUs-2 || b.UsedMem*4 > b.HostMem*3
+	}
 	return b, nil
 }
 

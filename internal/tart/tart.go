@@ -144,8 +144,10 @@ func (c *Client) Run(name string, opts RunOptions, logPath string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	// Not waited for: the child is detached and outlives this process.
-	return cmd.Process.Release()
+	// The child outlives tartui, but it must still be reaped when it exits:
+	// an unwaited child stays a zombie until this process ends.
+	go cmd.Wait()
+	return nil
 }
 
 // Set changes a stopped VM's vCPUs and memory (memory in MiB, as tart expects).

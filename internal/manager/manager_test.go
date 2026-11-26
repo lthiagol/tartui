@@ -352,3 +352,28 @@ func TestDefaultProfileFollowsCurrentSize(t *testing.T) {
 		t.Errorf("last used should win: got %q (%s)", name, why)
 	}
 }
+
+// TestBudgetNeverOverWhenHostTotalsUnknown pins F8: with the host's CPU or
+// memory total unknown (0), the budget is not checked, so no boot is flagged.
+func TestBudgetNeverOverWhenHostTotalsUnknown(t *testing.T) {
+	h := setup(t)
+	h.env.AddVM(fake.VM{Name: "run", State: "running", CPUs: 4, MemBytes: 4 << 30})
+
+	for _, tc := range []struct{ cpus, mem uint64 }{{0, 0}, {8, 0}, {0, 16 << 30}} {
+		h.env.CPUCount = int(tc.cpus)
+		h.env.Mem = tc.mem
+		b, err := h.mgr.CheckBudget("new", 6, 12<<30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.Over {
+			t.Errorf("host %d CPUs, %d bytes: over budget with an unknown total", tc.cpus, tc.mem)
+		}
+	}
+
+	h.env.CPUCount, h.env.Mem = 0, 0
+	b, _ := h.mgr.CheckBudget("new", 6, 12<<30)
+	if !strings.Contains(b.Message(), "would get 10 of unknown CPUs and 16 GiB of unknown memory") {
+		t.Errorf("message = %q, want 'unknown' for the host totals", b.Message())
+	}
+}

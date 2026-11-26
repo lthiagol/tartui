@@ -3,7 +3,9 @@ package tart
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -114,4 +116,39 @@ func TestRunPassesFlagsAndWritesLog(t *testing.T) {
 	if got[0] != "run --no-graphics --net-bridged=en0 vm" {
 		t.Errorf("run args = %q", got[0])
 	}
+}
+
+// TestRunReapsItsChild pins F9: the launched tart run is waited for, so it
+// does not stay a zombie until tartui exits. A zombie still answers kill 0.
+func TestRunReapsItsChild(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	bin := filepath.Join(dir, "tart")
+	script := "#!/bin/sh\necho $$ > \"" + pidFile + "\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{Bin: bin, Home: dir}
+	if err := c.Run("vm", RunOptions{}, filepath.Join(dir, "vm.log")); err != nil {
+		t.Fatal(err)
+	}
+
+	var pid int
+	deadline := time.Now().Add(5 * time.Second)
+	for pid == 0 && time.Now().Before(deadline) {
+		if data, _ := os.ReadFile(pidFile); len(data) > 0 {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if pid == 0 {
+		t.Fatal("fake tart did not run")
+	}
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Errorf("pid %d still exists after tart run exited: it was not reaped", pid)
 }

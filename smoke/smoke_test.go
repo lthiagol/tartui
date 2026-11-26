@@ -4,6 +4,7 @@
 package smoke
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -149,6 +150,25 @@ func TestSmokeCLI(t *testing.T) {
 	}
 	if out, code = runBin(t, e.bin, "help"); code != 0 || !strings.Contains(out, "Usage:") {
 		t.Errorf("help (rc=%d): %s", code, out)
+	}
+}
+
+// TestSmokeExitStatusIsQuiet pins F10: a non-zero exit from a subcommand is
+// only its status, with no "tartui: exit 1" line on stderr.
+func TestSmokeExitStatusIsQuiet(t *testing.T) {
+	e := setup(t)
+	for _, args := range [][]string{{"--status", "missing"}, {"--vm-alive", "missing"}} {
+		cmd := exec.Command(e.bin, args...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		ee, ok := err.(*exec.ExitError)
+		if !ok || ee.ExitCode() != 1 {
+			t.Errorf("%v: want exit 1, got %v", args, err)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("%v: stderr = %q, want nothing", args, stderr.String())
+		}
 	}
 }
 

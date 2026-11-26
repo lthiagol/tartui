@@ -16,7 +16,7 @@ Charm stack (Bubble Tea, Bubbles, Lip Gloss). Same features as the shell
 
 Needs `tart` on PATH, or set `TART=/path/to/tart`. Environment variables match
 `tart-manager`. Settings and profiles live in `~/.config/tartui`; logs in
-`~/Library/Logs/tartui/`.
+`~/Library/Logs/tartui/`. An empty environment variable counts as unset.
 
 ## Using the picker
 
@@ -42,6 +42,12 @@ Opens the TUI against `smoke/fake-tart.sh`, with three VMs: Ed, Edd and Eddy.
 Everything lives in `.mock/` (HOME included), so nothing real is touched. Start,
 stop, suspend and profile changes only change files there. Delete `.mock/` to
 reset; `make mock` recreates it.
+
+The mock also sets `TARTUI_HOST_CPUS=10` and `TARTUI_HOST_MEM_GIB=32`, so the
+host totals (header, budget check, `resources`) read as a 10 CPU, 32 GiB Mac.
+These are test and mock overrides: when set, they replace the host's sysctl
+totals. Leave them unset on a real Mac. Without them, unknown totals show as
+"unknown" and no boot is flagged as over budget.
 
 ## Tests
 

@@ -18,7 +18,8 @@ run: build ## Build and open the picker
 
 # Runs the TUI against smoke/fake-tart.sh. Everything lives under $(MOCK_DIR)
 # (HOME included), so no real VM or setting is touched. Start, stop, suspend
-# and profile changes only change files there.
+# and profile changes only change files there. The host totals are set to a
+# 10 CPU, 32 GiB Mac, since Linux has no sysctl totals.
 MOCK_DIR ?= .mock
 mock: build ## Run the TUI against the fake tart (state in $(MOCK_DIR)/)
 	@mkdir -p $(MOCK_DIR)/state $(MOCK_DIR)/home $(MOCK_DIR)/tart-home/vms/Ed $(MOCK_DIR)/tart-home/vms/Edd $(MOCK_DIR)/tart-home/vms/Eddy
@@ -30,7 +31,7 @@ mock: build ## Run the TUI against the fake tart (state in $(MOCK_DIR)/)
 		[ -f $(MOCK_DIR)/tart-home/vms/$$vm/disk.img ] || : > $(MOCK_DIR)/tart-home/vms/$$vm/disk.img; \
 		[ -f $(MOCK_DIR)/state/$$vm.state ] || echo stopped > $(MOCK_DIR)/state/$$vm.state; \
 	done
-	TART=$(CURDIR)/$(MOCK_DIR)/tart TART_HOME=$(CURDIR)/$(MOCK_DIR)/tart-home FAKE_TART_STATE=$(CURDIR)/$(MOCK_DIR)/state HOME=$(CURDIR)/$(MOCK_DIR)/home ./$(BIN)
+	TART=$(CURDIR)/$(MOCK_DIR)/tart TART_HOME=$(CURDIR)/$(MOCK_DIR)/tart-home FAKE_TART_STATE=$(CURDIR)/$(MOCK_DIR)/state HOME=$(CURDIR)/$(MOCK_DIR)/home TARTUI_HOST_CPUS=10 TARTUI_HOST_MEM_GIB=32 ./$(BIN)
 
 install: build ## Install to $(PREFIX)/bin (sudo make install if needed)
 	install -d $(PREFIX)/bin
