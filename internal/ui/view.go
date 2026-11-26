@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -171,30 +172,52 @@ func (m Model) hints() []hint {
 	return []hint{move, enter, {"tab", "list", "tab"}, m.backHint(), {"r", "refresh", "r"}, {"q", "quit", "q"}}
 }
 
-// keyRight is the keybar's right side: the toast while it lasts, else the
-// refresh in progress or the time since the last read of the VMs.
-func (m Model) keyRight() string {
-	if m.toast.text != "" {
-		return paint(m.toast.text, m.toast.color, nil, false)
+// keyRight is the keybar's right side, in the first of its forms that fits in
+// room cells, or "" when none does. A form is never cut: it is drawn whole or
+// replaced by a shorter one.
+func (m Model) keyRight(room int) string {
+	for _, f := range m.keyRightForms() {
+		if w := ansi.StringWidth(f); w > 0 && w <= room {
+			return f
+		}
 	}
-	if m.inflight && m.mode != dBusy {
-		return paint(m.spin.View(), theme.Brand, nil, false) + paint(" updating", theme.Dim, nil, false)
-	}
-	if m.lastRefresh.IsZero() {
-		return ""
-	}
-	secs := max(0, int(m.now().Sub(m.lastRefresh).Seconds()))
-	return paint(fmt.Sprintf("updated %ds ago", secs), theme.Dim, nil, false)
+	return ""
 }
 
-// keyRightMin is the fewest cells the keybar's right side is worth cutting to:
-// less than that and it is left out.
-const keyRightMin = 8
+// keyRightForms are the right side's forms, longest first: the toast while it
+// lasts, else the refresh in progress, else the time since the last read of the
+// VMs. A toast has no form for a short room but its glyph and VM name, then its
+// glyph alone.
+func (m Model) keyRightForms() []string {
+	if m.toast.text != "" {
+		c := m.toast.color
+		return []string{paint(m.toast.text, c, nil, false), paint(m.toast.short, c, nil, false), paint(m.toast.glyph, c, nil, false)}
+	}
+	if m.inflight && m.mode != dBusy {
+		spin := strings.TrimSpace(m.spin.View()) // the spinner's frames end in a space
+		return []string{paint(spin, theme.Brand, nil, false) + " " + paint("updating", theme.Dim, nil, false), paint(spin, theme.Brand, nil, false)}
+	}
+	if m.lastRefresh.IsZero() {
+		return nil
+	}
+	ago := agoText(m.now().Sub(m.lastRefresh))
+	return []string{paint("updated "+ago+" ago", theme.Dim, nil, false), paint("⟳ "+ago, theme.Dim, nil, false)}
+}
+
+// agoText is how long ago a read was, in seconds and then in whole minutes:
+// "12s", "1m".
+func agoText(d time.Duration) string {
+	s := max(0, int(d.Seconds()))
+	if s < 60 {
+		return fmt.Sprintf("%ds", s)
+	}
+	return fmt.Sprintf("%dm", s/60)
+}
 
 // keyBar is the keybar: the hints for the screen on the left, and the toast or
 // the refresh time on the right. The hints come first and keep their place, so
-// the right side gets only the room they leave. It is cut with … when a little
-// short, and left out when too little is left to read.
+// the right side gets only the room they leave, at least one column. It takes
+// the longest form that fits there, and is left out when none does.
 func (m Model) keyBar(w int) Block {
 	parts := []Block{blank(1, 1)} // one column of margin on the left
 	used := 1
@@ -214,20 +237,11 @@ func (m Model) keyBar(w int) Block {
 		used += gap + b.w
 	}
 	left := hstack(parts...)
-	right := m.keyRight()
-	room := w - left.w - 1 // at least one column between the hints and the right side
-	rw := ansi.StringWidth(right)
-	switch {
-	case rw == 0 || rw <= room:
-	case room >= keyRightMin:
-		right = ansi.Truncate(right, room, "…") + ansi.ResetStyle
-		rw = room
-	default:
-		right = ""
-	}
+	right := m.keyRight(w - left.w - 1) // at least one column between the hints and the right side
 	if right == "" {
 		return fit(left, w, 1)
 	}
+	rw := ansi.StringWidth(right)
 	gap := w - left.w - rw
 	return fit(hstack(left, blank(gap, 1), textBlock([]string{right}, rw)), w, 1)
 }

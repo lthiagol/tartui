@@ -84,12 +84,15 @@ and `xlarge 6 8`.
   `small`. Changing the size runs `tart set` before the boot and prints the
   change.
 - **Live:** the VMs are read again every 3 seconds while no operation runs, and
-  the keybar says when they were last read. An operation shows its last progress
-  lines while it runs, then a result on the keybar for 5 seconds: `✓ Ed stopped`,
-  or `✗` with the error. The full text stays in the card's activity log. While
-  tartui checks something before a prompt (the profile, the resume, the host
-  budget) it shows `Checking…`, and `esc` cancels the check. The quit hint stays
-  on the keybar at 40 to 50 columns, ahead of the update time.
+  the keybar says when they were last read: `updated 10s ago`, then
+  `updated 1m ago` from a minute on. An operation shows its last progress lines
+  while it runs, then a result on the keybar for 5 seconds: `✓ Ed stopped`, or
+  `✗` with the error. The full text stays in the card's activity log. The
+  keybar's right side is never cut mid-word: when it does not fit whole it
+  shrinks to `⟳ 10s`, to `✓ Ed` and then `✓`, or to `✗`, and when nothing fits
+  it is left out. The quit hint and the back button stay on the keybar at 40 to
+  50 columns. While tartui checks something before a prompt (the profile, the
+  resume, the host budget) it shows `Checking…`, and `esc` cancels the check.
 - **No VMs:** the list says `No Tart VMs yet — create one with tart clone`, and
   the card says to create one and press `r`. There are no actions.
 - **Read errors:** when `tart list` fails, a `tart list failed: …` line shows

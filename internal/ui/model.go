@@ -160,11 +160,13 @@ type opRun struct {
 	fresh refreshed
 }
 
-// toast is the result line on the keybar, shown until toastFor has passed.
+// toast is the result line on the keybar, shown until toastFor has passed. When
+// the keybar is too narrow for text, it shows short (the glyph and the VM name),
+// then glyph alone. Either may be empty, and then the toast has no such form.
 type toast struct {
-	text  string
-	color color.Color
-	at    time.Time
+	text, short, glyph string
+	color              color.Color
+	at                 time.Time
 }
 
 // Model is the whole UI state.
@@ -363,9 +365,9 @@ func (m *Model) setNotes(vm string, lines ...string) {
 	m.actOff = 0
 }
 
-// say shows a result on the keybar for toastFor.
-func (m *Model) say(text string, c color.Color) {
-	m.toast = toast{text: text, color: c, at: m.now()}
+// say shows a result on the keybar for toastFor, in text or its short forms.
+func (m *Model) say(text, short, glyph string, c color.Color) {
+	m.toast = toast{text: text, short: short, glyph: glyph, color: c, at: m.now()}
 }
 
 // setCur makes v the VM the detail shows, and rebuilds its action bar from v's
@@ -437,7 +439,7 @@ func (m Model) gone(name string) Model {
 	m.queue = nil
 	m.focus = focusList
 	m, _ = m.toActions()
-	m.say(name+" was removed.", theme.Warn)
+	m.say(name+" was removed.", "", "", theme.Warn)
 	return m
 }
 
@@ -535,9 +537,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		case removed != "":
 			m = m.gone(removed)
 		case msg.err != nil:
-			m.say("✗ "+firstLine(msg.err), theme.Danger)
+			m.say("✗ "+firstLine(msg.err), "", "✗", theme.Danger)
 		default:
-			m.say("✓ "+msg.vm+" "+msg.past, theme.Good)
+			m.say("✓ "+msg.vm+" "+msg.past, "✓ "+msg.vm, "✓", theme.Good)
 		}
 		return m, next
 

@@ -943,13 +943,129 @@ func TestKeybarKeepsTheBackTapWithALongErrorToast(t *testing.T) {
 		t.Errorf("a prompt with a long error toast has no back target")
 	}
 
-	// At 50 columns the hints leave room for the toast, cut with …
+	// At 50 columns the long error has no whole form that fits, so it shrinks to
+	// its glyph: never a cut word.
 	_, m = sizedWith(t, 50, 16, twoVMs)
 	m = send(t, m, refreshed{vms: mustList(t, m)})
 	m = send(t, m, key("enter")) // open alpha
 	m = send(t, m, opDone{err: long, fresh: refreshed{vms: mustList(t, m)}, past: "started"})
-	if keys := frameLines(m)[15]; !strings.Contains(keys, "✗ tart run") || !strings.Contains(keys, "…") {
-		t.Errorf("the error toast should show, cut with …, on the keybar: %q", keys)
+	if keys := frameLines(m)[15]; !strings.HasSuffix(strings.TrimRight(keys, " "), "✗") || strings.Contains(keys, "…") {
+		t.Errorf("a long error toast should shrink to its glyph on the keybar: %q", keys)
+	}
+}
+
+// TestUpdatedAgeKeepsEveryDigitAndTheSuffix: the wide keybar shows the time
+// since the last read in full, from seconds up to minutes.
+func TestUpdatedAgeKeepsEveryDigitAndTheSuffix(t *testing.T) {
+	_, m := sizedWith(t, 100, 30, twoVMs)
+	clock := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	m.now = func() time.Time { return clock }
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	for _, c := range []struct {
+		ago  time.Duration
+		want string
+	}{
+		{10 * time.Second, "updated 10s ago"},
+		{59 * time.Second, "updated 59s ago"},
+		{60 * time.Second, "updated 1m ago"},
+		{5 * time.Minute, "updated 5m ago"},
+	} {
+		clock = time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC).Add(c.ago)
+		keys := frameLines(m)[29] // drawing reads the clock; no read of the VMs
+		if !strings.HasSuffix(strings.TrimRight(keys, " "), c.want) {
+			t.Errorf("after %v the keybar should end %q: %q", c.ago, c.want, keys)
+		}
+	}
+}
+
+// keybarState is a model at w x h with the keybar in one state: a read 10 s
+// ago, a refresh in progress, the result of starting alpha, or a failed run. The
+// detail is focused when detail is set. It returns the forms the keybar's right
+// side may take, longest first.
+func keybarState(t *testing.T, w, h int, detail bool, state string) (Model, []string) {
+	t.Helper()
+	_, m := sizedWith(t, w, h, twoVMs)
+	clock := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	m.now = func() time.Time { return clock }
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	if detail {
+		if w < phoneBreak {
+			m = send(t, m, key("enter")) // open alpha
+		} else {
+			m = send(t, m, key("tab"))
+		}
+	}
+	switch state {
+	case "updated":
+		clock = clock.Add(10 * time.Second)
+		return m, []string{"updated 10s ago", "⟳ 10s"}
+	case "refreshing":
+		m.inflight = true
+		spin := strings.TrimSpace(m.spin.View())
+		return m, []string{spin + " updating", spin}
+	case "success":
+		m = send(t, m, opDone{vm: "alpha", past: "started", fresh: refreshed{vms: mustList(t, m)}})
+		return m, []string{"✓ alpha started", "✓ alpha", "✓"}
+	default:
+		m = send(t, m, opDone{err: errors.New("tart run failed: the disk is locked"), fresh: refreshed{vms: mustList(t, m)}})
+		return m, []string{"✗ tart run failed: the disk is locked", "✗"}
+	}
+}
+
+// TestKeybarRightSideIsWholeOrAbsent: at each size, focus and state, the
+// keybar's right side is drawn whole in one of its forms or left out, never cut,
+// and the hints a tap presses stay on the keybar. At 100 columns the full form fits.
+func TestKeybarRightSideIsWholeOrAbsent(t *testing.T) {
+	for _, sz := range []struct{ w, h int }{{40, 16}, {50, 20}, {100, 30}} {
+		for _, detail := range []bool{false, true} {
+			for _, state := range []string{"updated", "refreshing", "success", "error"} {
+				name := fmt.Sprintf("%dx%d detail=%v %s", sz.w, sz.h, detail, state)
+				t.Run(name, func(t *testing.T) {
+					m, forms := keybarState(t, sz.w, sz.h, detail, state)
+					row := strings.TrimRight(frameLines(m)[sz.h-1], " ")
+					whole := false
+					for _, f := range forms {
+						if strings.HasSuffix(row, f) {
+							whole = true
+							if i := len(row) - len(f); i == 0 || row[i-1] != ' ' {
+								t.Errorf("the right side %q touches the hints: %q", f, row)
+							}
+							break
+						}
+					}
+					if !whole && !strings.HasSuffix(row, "q quit") {
+						t.Errorf("the right side is neither whole nor absent: %q", row)
+					}
+					if sz.w >= phoneBreak && !strings.HasSuffix(row, forms[0]) {
+						t.Errorf("at %d columns the full form %q should fit: %q", sz.w, forms[0], row)
+					}
+					if !strings.Contains(row, "q quit") {
+						t.Errorf("the quit hint is missing: %q", row)
+					}
+					if detail && !strings.Contains(row, "back") {
+						t.Errorf("the back hint is missing: %q", row)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestToastShowsItsShortFormOnAPhone: a result too long for the keybar shows as
+// the glyph and the VM name, not cut mid-word.
+func TestToastShowsItsShortFormOnAPhone(t *testing.T) {
+	_, m := sizedWith(t, 40, 16, func(env *fake.Env) {
+		env.AddVM(fake.VM{Name: "Edd", State: "stopped", CPUs: 2, MemBytes: 4 << 30})
+	})
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	m = send(t, m, key("enter")) // open Edd
+	m = send(t, m, opDone{vm: "Edd", past: "started", fresh: refreshed{vms: mustList(t, m)}})
+	keys := strings.TrimRight(frameLines(m)[15], " ")
+	if !strings.HasSuffix(keys, "✓ Edd") {
+		t.Errorf("the toast should shrink to %q on a phone: %q", "✓ Edd", keys)
+	}
+	if strings.Contains(keys, "s…") || strings.Contains(keys, "started") {
+		t.Errorf("the toast should not be cut mid-word: %q", keys)
 	}
 }
 
