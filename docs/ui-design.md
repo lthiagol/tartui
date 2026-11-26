@@ -173,16 +173,33 @@ wheel scrolls the list under the pointer.
 
 ## Stages
 
-- **R1 foundation** — split files, `Theme`, `Block` + composition with hits,
-  list component with scrolling, wrapping. Current look and behaviour kept
+All four stages are done.
+
+- **R1 foundation (done)** — split files, `Theme`, `Block` + composition with
+  hits, list component with scrolling, wrapping. Current look and behaviour kept
   (same screens). Fixes F3, F4. Tests: clicking the border / blank footer does
   nothing; scrolling keeps the cursor visible at 50x16 with 15 VMs; wrapped
   prompt titles show in full at 50x40; click tests assert drawn text.
-- **R2 live model** — async commands (F5), serialised tart calls, live
+- **R2 live model (done)** — async commands (F5), serialised tart calls, live
   progress (F13), fresh list in opDone and notes on every screen (F12),
   periodic refresh, HostUsage in the model (F6 data), host totals read once.
-- **R3 new look** — master–detail wide layout, header gauges, detail card,
+- **R3 new look (done)** — master–detail wide layout, header gauges, detail card,
   action bar, breadcrumbs, prompts in the detail pane, keybar, toast; phone
   stack. Smoke TUI assertions made meaningful (F7).
-- **R4 polish** — mouse wheel, README (layout, keys, profiles file format),
-  package docs, edge cases (0 VMs, list error, 40x16).
+- **R4 polish (done)** — mouse wheel, README (layout, keys, profiles file format),
+  package docs, edge cases (0 VMs, list error, unknown size, long names, 40x16).
+
+### Deviations from the mockups, as built
+
+- The card's host CPU and RSS gauges are a share of the VM's own size (its
+  vCPUs, its memory), not of the host. The header gauges are host-wide.
+- A VM in a state other than running, suspended or stopped gets Refresh and
+  Kill as its actions.
+- With no VM, the card shows a hint and no action bar.
+- A failed list read keeps the last VMs and shows the error above them. With
+  no VMs and an error, only the error shows, not the empty hint.
+- The activity log's markers share one top row: `… N earlier, M newer`. The
+  wheel scrolls it one line per notch.
+- The wheel moves the list over its rows only, not over the `↑ N more` lines.
+- `→` from the list focuses the card. On the card `→` moves along the action
+  bar; `tab` or `esc` returns to the list.

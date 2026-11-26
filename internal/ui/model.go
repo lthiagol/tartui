@@ -8,10 +8,12 @@
 // or View: it runs in a tea.Cmd, one manager call at a time, and its result
 // message continues the flow.
 //
+// The lists scroll with their cursor, and the activity log with the mouse wheel.
+//
 // Files: model.go holds the state, the message loop and the manager calls,
-// flow.go the actions and their prompts, keys.go the key and click routing,
-// view.go the frame and keybar, components.go the panes, block.go the layout
-// primitive that carries click targets, and theme.go every colour.
+// flow.go the actions and their prompts, keys.go the key, click and wheel
+// routing, view.go the frame and keybar, components.go the panes, block.go the
+// layout primitive that carries click targets, and theme.go every colour.
 package ui
 
 import (
@@ -196,6 +198,7 @@ type Model struct {
 	actCursor int
 	notes     []string // notes about the VM notesVM
 	notesVM   string
+	actOff    int      // lines the activity log is scrolled up from its newest; 0 shows the newest
 	warns     []string // profile warnings, shown on the boot prompts until the flow ends
 
 	// inflight is set while a manager call runs. Other calls wait in queue, so
@@ -353,10 +356,11 @@ func waitOp(r *opRun) tea.Cmd {
 }
 
 // setNotes shows lines about vm. Notes belong to one VM: the detail shows them
-// only while that VM is the current one.
+// only while that VM is the current one. New notes show from the newest line.
 func (m *Model) setNotes(vm string, lines ...string) {
 	m.notes = lines
 	m.notesVM = vm
+	m.actOff = 0
 }
 
 // say shows a result on the keybar for toastFor.
@@ -366,15 +370,22 @@ func (m *Model) say(text string, c color.Color) {
 
 // setCur makes v the VM the detail shows, and rebuilds its action bar from v's
 // state. For the same VM the cursor stays on the same action when that action is
-// still in the bar, else it goes to the first. Another VM starts at the first.
+// still in the bar, else it goes to the first. Another VM starts at the first,
+// and with its activity log at the newest line. No VM has no actions.
 func (m *Model) setCur(v manager.VMInfo) {
 	same := v.Name == m.cur.Name
 	label := ""
 	if same && m.actCursor < len(m.actions) {
 		label = m.actions[m.actCursor]
 	}
+	if !same {
+		m.actOff = 0
+	}
 	m.cur = v
-	m.actions = actionsFor(v.State)
+	m.actions = nil
+	if v.Name != "" {
+		m.actions = actionsFor(v.State)
+	}
 	m.actCursor = 0
 	for i, a := range m.actions {
 		if same && a == label {
@@ -471,6 +482,16 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		if t, ok := m.render().hitAt(mo.X, mo.Y); ok {
 			return m.press(t)
+		}
+		return m, nil
+
+	case tea.MouseWheelMsg:
+		mo := msg.Mouse()
+		switch mo.Button {
+		case tea.MouseWheelUp:
+			return m.wheel(mo.X, mo.Y, -1)
+		case tea.MouseWheelDown:
+			return m.wheel(mo.X, mo.Y, 1)
 		}
 		return m, nil
 

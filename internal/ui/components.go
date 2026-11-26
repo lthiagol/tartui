@@ -224,7 +224,7 @@ func (m *Model) listPane(w, h int) Block {
 		head = append(head, errBlock(m.listErr, iw), textBlock([]string{""}, iw))
 	}
 	if len(m.vms) == 0 && m.listErr == nil {
-		head = append(head, textBlock([]string{" " + paint("No local Tart virtual machines.", theme.Muted, nil, false)}, iw))
+		head = append(head, textBlock(paneLines("No Tart VMs yet — create one with tart clone", iw-2, styled(theme.Muted, false)), iw))
 	}
 	avail := max(h-2-blocksHeight(head), 1)
 	list := listBlock(&m.vmList, len(m.vms), avail, iw, "vm", func(i int) string {
@@ -269,7 +269,9 @@ func (m *Model) detailPane(w, h int) Block {
 		head = append(head, errBlock(m.listErr, iw), textBlock([]string{""}, iw))
 	}
 	if m.cur.Name == "" {
-		head = append(head, textBlock([]string{" " + paint("No VM selected.", theme.Muted, nil, false)}, iw))
+		if m.listErr == nil {
+			head = append(head, textBlock(paneLines("Nothing to show. Create a VM with tart clone, then press r.", tw, styled(theme.Muted, false)), iw))
+		}
 		return box("", "", vstack(head...), w, h, focused)
 	}
 	badge := stateDotBg(m.cur.State, nil) + paint(" "+m.cur.State, stateColor(m.cur.State), nil, true)
@@ -299,7 +301,8 @@ func (m *Model) detailPane(w, h int) Block {
 	parts := append(head, m.actionBar(iw, !m.wide(), focused))
 	if rest := h - 2 - blocksHeight(parts); rest >= 2 {
 		parts = append(parts, textBlock([]string{""}, iw))
-		parts = append(parts, m.activity(iw, rest-1)...)
+		act := vstack(m.activity(iw, rest-1)...)
+		parts = append(parts, areaBlock(act, target{kind: "area", key: "activity"}))
 	}
 	return box(m.cur.Name, badge, vstack(parts...), w, h, focused)
 }
@@ -385,6 +388,9 @@ func (m Model) specLine() string {
 		parts = append(parts, fmt.Sprintf("%d vCPU · %.1f GiB", m.cur.CPUs, gibf(m.cur.MemBytes)))
 	}
 	s := m.settings[m.cur.Name]
+	if m.cur.CPUs == 0 || m.cur.MemBytes == 0 {
+		parts = append([]string{"size unknown"}, parts...)
+	}
 	if s.profile != "" {
 		parts = append(parts, "profile "+s.profile)
 	}
@@ -472,9 +478,10 @@ func (m Model) actionBar(w int, stacked, focused bool) Block {
 }
 
 // activity is the activity section in h lines: a rule, then the VM's notes,
-// wrapped, newest last. When they do not fit, the oldest go and "… N earlier"
-// says how many lines were cut.
-func (m Model) activity(iw, h int) []Block {
+// wrapped, newest last. When they do not fit, the log shows its newest lines,
+// or the lines the wheel has scrolled to (m.actOff), with "… N earlier" and
+// "… N newer" saying how many lines are out of view.
+func (m *Model) activity(iw, h int) []Block {
 	if h < 1 {
 		return nil
 	}
@@ -493,13 +500,37 @@ func (m Model) activity(iw, h int) []Block {
 			lines = append(lines, paneLines("• "+n, iw-2, styled(theme.Warn, false))...)
 		}
 	}
-	if len(lines) > h {
-		cut := len(lines) - (h - 1)
-		marker := " " + paint(fmt.Sprintf("… %d earlier", cut), theme.Faint, nil, false)
-		lines = append([]string{marker}, lines[cut:]...)
-	}
+	lines, m.actOff = logTail(lines, h, m.actOff)
 	for _, l := range lines {
 		out = append(out, textBlock([]string{l}, iw))
 	}
 	return out
+}
+
+// logTail is the h lines of a log that show it scrolled up by off lines from its
+// newest; off 0 shows the newest. When the log is longer than h, the first line
+// is a marker that counts the lines out of view: "… N earlier" above, and
+// "… N newer" when scrolled up. The offset is clamped so the log fills the rows
+// below the marker. It returns the lines and the offset it used.
+func logTail(lines []string, h, off int) ([]string, int) {
+	if len(lines) <= h {
+		return lines, 0
+	}
+	if h == 1 {
+		return lines[len(lines)-1:], 0 // one row: the newest line
+	}
+	off = min(max(off, 0), len(lines)-(h-1))
+	end := len(lines) - off
+	start := end - (h - 1)
+	var text string
+	switch {
+	case start > 0 && off > 0:
+		text = fmt.Sprintf("… %d earlier, %d newer", start, off)
+	case start > 0:
+		text = fmt.Sprintf("… %d earlier", start)
+	default:
+		text = fmt.Sprintf("… %d newer", off)
+	}
+	marker := " " + paint(text, theme.Faint, nil, false)
+	return append([]string{marker}, lines[start:end]...), off
 }

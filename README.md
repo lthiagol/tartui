@@ -30,25 +30,29 @@ and `xlarge 6 8`.
 ## Using the picker
 
 - **Wide terminals (80+ columns):** the VM list is on the left, with each VM's
-  state, vCPUs and memory. The selected VM's card is on the right: its size,
-  last profile and display mode, its host CPU and memory while it runs, its
-  action buttons and its activity log. The header shows the running VMs'
+  state, vCPUs and memory. The card on the right follows the selected VM: its
+  size, last profile and display mode, its host CPU and memory while it runs,
+  its action buttons and its activity log. The header shows the running VMs'
   vCPUs and memory against the host as gauges.
 - **Phone terminals (under 80 columns, e.g. 50x40):** one pane at a time. The
   list comes first. A tap or enter opens a VM's card, with its actions stacked
   one per row. A prompt is one more screen. `esc` goes back, and the keybar
-  leads with `‹ back`.
+  leads with `‹ back`. The picker needs at least 40 columns and 16 rows.
 - **Keys:** `↑`/`↓` (or `k`/`j`) move through the list, the actions and the
   options. `←`/`→` (or `h`/`l`) move along the action bar and between yes and
   no. `enter` opens the selected VM (wide: moves focus to its card), runs the
-  selected action or chooses an option. `tab` and `→` (wide) switch focus between
-  the list and the card. `esc` goes back
-  one step: out of a prompt step, then to the list. `r` refreshes now, `q`
-  quits from the list and the card (prompts: `esc` first), `ctrl+c` quits.
+  selected action or chooses an option. On a wide terminal `tab` or `→` from the
+  list moves focus to the card, and `tab` moves it back. `esc` goes back one
+  step: out of a prompt step, then to the list. `r` refreshes now, `q` quits
+  from the list and the card (prompts: `esc` first), `ctrl+c` quits.
 - **Mouse:** click a VM row to select it (wide) or open it (phone), an action
   to run it, an option to choose it, or a key in the keybar to press it. The
-  `ctrl+c quit` hint is not a tap while an operation runs. Your terminal must
-  pass mouse events through.
+  wheel moves the list cursor one VM when it is over a row, scrolls the activity
+  log one line when it is over the log, and moves the option cursor over a
+  prompt's options. Elsewhere, and while an operation runs or a prompt is up
+  (except over its options), the wheel does nothing. The `ctrl+c quit` hint is
+  not a tap while an operation runs. Your terminal must pass mouse events
+  through.
 - **Prompts:** a breadcrumb shows the step, for example `Ed › Start › Profile`,
   then `Display`, then `Confirm`. `esc` goes back one step. On a short terminal
   the options always show; if the warnings above the question do not fit, `… N
@@ -62,11 +66,22 @@ and `xlarge 6 8`.
   lines while it runs, then a result on the keybar for 5 seconds: `✓ Ed stopped`,
   or `✗` with the error. The full text stays in the card's activity log. While
   tartui checks something before a prompt (the profile, the resume, the host
-  budget) it shows `Checking…`, and `esc` cancels the check.
-- **Long lists** scroll with the cursor. `↑ N more` and `↓ N more` mark the rows
-  out of view, and those rows cannot be clicked. Prompt titles, the spec line and
-  notes wrap to the width of the pane. When the activity log is longer than its
-  space, the oldest lines are cut and `… N earlier` says how many.
+  budget) it shows `Checking…`, and `esc` cancels the check. The quit hint stays
+  on the keybar at 40 to 50 columns, ahead of the update time.
+- **No VMs:** the list says `No Tart VMs yet — create one with tart clone`, and
+  the card says to create one and press `r`. There are no actions.
+- **Read errors:** when `tart list` fails, a `tart list failed: …` line shows
+  above the list. The list keeps the VMs from the last good read. Before any good
+  read there is only the line, and the empty hint does not show. The next good
+  read clears the line.
+- **Unknown sizes:** a VM whose vCPUs or memory tart cannot read shows `-` in
+  the list, and `size unknown` on its card. Its host gauges stay empty.
+- **Long names** are cut with `…` in the list and in the card's title.
+- **Long lists and logs** scroll with the cursor. `↑ N more` and `↓ N more` mark
+  the rows out of view, and those rows cannot be clicked. Prompt titles, the spec
+  line and notes wrap to the width of the pane. When the activity log is longer
+  than its space, the newest lines show and `… N earlier` says how many are cut
+  above them. Scrolling back shows `… N newer` for the lines below.
 
 ## Try it without Tart
 
@@ -99,9 +114,10 @@ CLI, the process table, the lock state and the clock.
   `tart run`, checked against a stand-in `tart` shell script.
 - `internal/config`: profiles file and per-VM settings.
 - `internal/ui`: key and click flows (open a VM, start with profile and mode,
-  confirm, refused resume), list scrolling, wrapped prompts, click targets, every
-  screen drawn at phone sizes, live progress, the refresh timer, cancelled
-  checks, and that drawing never asks the host.
+  confirm, refused resume), the mouse wheel, list scrolling, the activity log,
+  wrapped prompts, click targets, every screen drawn at phone sizes (40x16 and
+  up), edge cases (no VMs, read errors, unknown sizes, long names), live progress,
+  the refresh timer, cancelled checks, and that drawing never asks the host.
 - `smoke/`: builds the real binary and runs the CLI subcommands, the lifecycle
   through the manager and the TUI, and profile changes, against `smoke/fake-tart.sh`.
 

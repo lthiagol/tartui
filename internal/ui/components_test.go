@@ -1,8 +1,11 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestListRowsFitWithoutScrollingWhenTheyFit(t *testing.T) {
@@ -89,5 +92,38 @@ func TestListBlockTwoLinesShowsTheSideHidingMore(t *testing.T) {
 		if !strings.Contains(got, tc.want) || strings.Contains(got, tc.other) {
 			t.Errorf("cursor %d of 15 at h=2: want only %q, got:\n%s", tc.cursor, tc.want, got)
 		}
+	}
+}
+
+func TestLogTailShowsTheNewestLinesAndCountsTheRest(t *testing.T) {
+	var lines []string
+	for i := 0; i < 30; i++ {
+		lines = append(lines, fmt.Sprintf("n%02d", i))
+	}
+	marker := func(s string) string { return strings.TrimSpace(ansi.Strip(s)) }
+
+	out, off := logTail(lines, 10, 0)
+	if off != 0 || len(out) != 10 || marker(out[0]) != "… 21 earlier" || out[1] != "n21" || out[9] != "n29" {
+		t.Errorf("newest: off=%d out=%q", off, out)
+	}
+
+	out, off = logTail(lines, 10, 5)
+	if off != 5 || len(out) != 10 || marker(out[0]) != "… 16 earlier, 5 newer" || out[1] != "n16" || out[9] != "n24" {
+		t.Errorf("scrolled 5: off=%d out=%q", off, out)
+	}
+
+	out, off = logTail(lines, 10, 100)
+	if off != 21 || len(out) != 10 || marker(out[0]) != "… 21 newer" || out[1] != "n00" || out[9] != "n08" {
+		t.Errorf("scrolled past the top clamps to the oldest: off=%d out=%q", off, out)
+	}
+
+	out, off = logTail(lines, 1, 3)
+	if off != 0 || len(out) != 1 || out[0] != "n29" {
+		t.Errorf("one row shows the newest line: off=%d out=%q", off, out)
+	}
+
+	out, off = logTail(lines[:4], 10, 2)
+	if off != 0 || len(out) != 4 {
+		t.Errorf("a log that fits shows all of it: off=%d out=%q", off, out)
 	}
 }

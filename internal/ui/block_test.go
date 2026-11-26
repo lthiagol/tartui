@@ -188,3 +188,23 @@ func TestWrapBreaksAtSpacesAndInsideLongWords(t *testing.T) {
 		}
 	}
 }
+
+func TestAreaBlockIsTheTargetUnderItsOwnHits(t *testing.T) {
+	area := target{kind: "area", key: "activity"}
+	b := areaBlock(blank(3, 2), area)
+	if tg, ok := b.hitAt(2, 1); !ok || tg != area {
+		t.Errorf("the area should cover the whole block, got %+v %v", tg, ok)
+	}
+	if _, ok := b.hitAt(3, 0); ok {
+		t.Errorf("the area should not reach past the block")
+	}
+
+	own := hitBlock("ok", target{kind: "key", key: "a"})
+	both := areaBlock(hstack(own, blank(2, 1)), area)
+	if tg, _ := both.hitAt(0, 0); tg.kind != "key" {
+		t.Errorf("a hit inside the block should win over the area, got %+v", tg)
+	}
+	if tg, _ := both.hitAt(3, 0); tg != area {
+		t.Errorf("the rest of the area should be the area, got %+v", tg)
+	}
+}

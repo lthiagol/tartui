@@ -67,6 +67,13 @@ func hitBlock(s string, t target) Block {
 	return b
 }
 
+// areaBlock is b with t over all of it, for a scroll area the wheel can act on.
+// The area goes under b's own hits, so a hit inside b still wins.
+func areaBlock(b Block, t target) Block {
+	b.hits = append([]hit{{0, 0, b.w, b.h, t}}, b.hits...)
+	return b
+}
+
 // fit cuts or pads b to exactly w x h. Hits outside the new size are dropped,
 // and hits that run past its edge are clipped, so a click never lands outside
 // what is drawn.

@@ -44,8 +44,35 @@ func (m Model) press(t target) (Model, tea.Cmd) {
 	case "opt":
 		m.ch.list.cursor = t.index
 		return m.handleKey("enter")
+	case "area":
+		return m, nil // a scroll area: a click on it does nothing
 	}
 	return m.handleKey(t.key)
+}
+
+// wheel handles one notch of the mouse wheel, dir -1 for up and 1 for down, at
+// cell (x, y). Over a VM row it moves the list cursor, one VM. Over the activity
+// log it scrolls the log, one line, up to older lines. Over a prompt's option it
+// moves the option cursor. Anywhere else it does nothing. The list and the log
+// take the wheel only when no prompt or operation is up; the options take it
+// during a prompt.
+func (m Model) wheel(x, y, dir int) (Model, tea.Cmd) {
+	t, ok := m.render().hitAt(x, y)
+	if !ok {
+		return m, nil
+	}
+	switch {
+	case t.kind == "opt" && m.mode == dPrompt:
+		m.ch.list.cursor = min(max(m.ch.list.cursor+dir, 0), len(m.ch.opts)-1)
+	case t.kind == "vm" && m.mode == dActions:
+		if dir < 0 {
+			return m.keyList("up")
+		}
+		return m.keyList("down")
+	case t.kind == "area" && t.key == "activity" && m.mode == dActions:
+		m.actOff = max(m.actOff-dir, 0) // the render keeps it within the log
+	}
+	return m, nil
 }
 
 // keyList is the VM list's keys. On a wide terminal the detail follows the
@@ -86,7 +113,9 @@ func (m Model) keyActions(k string) (Model, tea.Cmd) {
 	case "up", "k", "left", "h":
 		m.actCursor = max(m.actCursor-1, 0)
 	case "down", "j", "right", "l":
-		m.actCursor = min(m.actCursor+1, len(m.actions)-1)
+		if m.actCursor < len(m.actions)-1 {
+			m.actCursor++
+		}
 	case "esc":
 		m.focus = focusList
 		m.setNotes(m.cur.Name)
