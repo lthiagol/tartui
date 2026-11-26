@@ -4,6 +4,27 @@ Terminal UI for local [Tart](https://github.com/cirruslabs/tart) VMs. Go and the
 Charm stack (Bubble Tea, Bubbles, Lip Gloss). Same features as the shell
 `tart-manager`, plus a layout that works on a phone.
 
+![Wide layout: machine list beside the running VM's card](docs/screenshots/wide-running.png)
+
+## Screenshots
+
+Wide terminals (80+ columns) show the machine list beside the selected VM's card.
+Start and Restart walk through profile and display prompts in the card itself.
+
+| Stopped VM | Profile | Display |
+|---|---|---|
+| ![Stopped VM selected, Start action](docs/screenshots/wide-list.png) | ![Profile prompt with last used preselected](docs/screenshots/wide-profile.png) | ![Headless or window prompt](docs/screenshots/wide-display.png) |
+
+Phone terminals (under 80 columns) stack list → card → prompt, with one
+full-width tap target per row.
+
+| List | Card | Profile | Display | Running |
+|---|---|---|---|---|
+| ![Phone list](docs/screenshots/phone-list.png) | ![Phone card, stopped](docs/screenshots/phone-detail.png) | ![Phone profile prompt](docs/screenshots/phone-profile.png) | ![Phone display prompt](docs/screenshots/phone-display.png) | ![Phone card, running](docs/screenshots/phone-running.png) |
+
+Screenshots are from `make mock`, so host CPU and RSS read `—`: the fake VMs
+have no real process to measure.
+
 ## Build and run
 
     make build                # bin/tartui
