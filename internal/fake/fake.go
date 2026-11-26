@@ -39,6 +39,9 @@ type VM struct {
 	// FailStarts is how many upcoming starts fail without taking the lock,
 	// as when Virtualization refuses the VM.
 	FailStarts int
+	// BootStalls makes a start leave its "tart run" process up without the
+	// VM ever reaching running, as a slow or stuck boot does.
+	BootStalls bool
 }
 
 // Env is the whole fake world: VMs, host processes, lock holders and time.
@@ -197,8 +200,12 @@ func (t tartFake) Run(name string, opts tart.RunOptions, logPath string) error {
 		appendLog("Error Domain=VZErrorDomain Code=2 \"The virtual machine failed to start.\"")
 		return nil
 	}
-	v.State = "running"
 	cmd := "tart " + strings.Join(args, " ")
+	if v.BootStalls {
+		e.runPID[name] = e.spawn(cmd)
+		return nil
+	}
+	v.State = "running"
 	e.runPID[name] = e.spawn(cmd)
 	pid := e.spawn(vzCommand)
 	e.vzImage[pid] = e.image(name)

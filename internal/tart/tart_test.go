@@ -11,7 +11,8 @@ import (
 )
 
 // fakeTart writes a stand-in for the tart binary. Every invocation appends its
-// arguments to calls.log, and "list" prints the given JSON.
+// arguments to calls.log, "list" prints the given JSON, and "run" prints
+// "started", as tart run prints to its log.
 func fakeTart(t *testing.T, listJSON string) (bin, home, calls string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -25,6 +26,7 @@ echo "$@" >> "` + calls + `"
 case "$1" in
   list) cat "` + list + `" ;;
   get)  echo '{"OS":"darwin"}' ;;
+  run)  echo started ;;
 esac
 `
 	bin = filepath.Join(dir, "tart")
@@ -105,12 +107,19 @@ func TestRunPassesFlagsAndWritesLog(t *testing.T) {
 	if err := c.Run("vm", RunOptions{Headless: true, BridgedIface: "en0"}, logPath); err != nil {
 		t.Fatal(err)
 	}
+	// Run returns once tart is started. Its output reaches the log later, so
+	// wait for it there.
 	deadline := time.Now().Add(3 * time.Second)
+	var log []byte
 	for time.Now().Before(deadline) {
-		if data, _ := os.ReadFile(calls); strings.Contains(string(data), "run") {
+		log, _ = os.ReadFile(logPath)
+		if strings.Contains(string(log), "started") {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(string(log), "started") {
+		t.Errorf("log = %q, want the output of tart run", log)
 	}
 	got := readCalls(t, calls)
 	if got[0] != "run --no-graphics --net-bridged=en0 vm" {

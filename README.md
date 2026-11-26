@@ -18,6 +18,15 @@ Needs `tart` on PATH, or set `TART=/path/to/tart`. Environment variables match
 `tart-manager`. Settings and profiles live in `~/.config/tartui`; logs in
 `~/Library/Logs/tartui/`. An empty environment variable counts as unset.
 
+## Profiles
+
+Start and Restart ask for a resource profile. Profiles are read from
+`~/.config/tartui/profiles`, one per line: `name vcpu memory_gib`, for example
+`medium 4 6`. Blank lines and `#` comments are skipped. A line that does not
+parse is skipped with a warning. The built-in profiles are used when
+the file is missing or has no valid line: `small 2 4`, `medium 4 6`, `large 6 6`
+and `xlarge 6 8`.
+
 ## Using the picker
 
 - **Wide terminals (80+ columns):** a status sidebar on the left lists every VM
@@ -54,14 +63,15 @@ totals. Leave them unset on a real Mac. Without them, unknown totals show as
 Tests need no Tart and no macOS. The `internal/fake` package replaces the tart
 CLI, the process table, the lock state and the clock.
 
-    make test                 # unit tests
+    make test                 # unit tests (every package except smoke/)
     make smoke                # smoke tests: real binary, fake tart
-    make check                # gofmt check, vet, unit and smoke tests
+    make check                # gofmt check, vet, unit and smoke tests, once each
 
-- `internal/manager`: start, stop, suspend, restart, stale-lock recovery, start
-  retries, profile changes, default profile, host budget. Runs against `fake.Env`.
-- `internal/tart`: `tart list` parsing, and argument handling checked against a
-  stand-in `tart` shell script.
+- `internal/manager`: start, stop (running and suspended VMs), suspend, restart,
+  stale-lock recovery, start retries, a boot still starting, profile changes,
+  default profile, host budget. Runs against `fake.Env`.
+- `internal/tart`: `tart list` parsing, argument handling and the log of
+  `tart run`, checked against a stand-in `tart` shell script.
 - `internal/config`: profiles file and per-VM settings.
 - `internal/ui`: key and click flows (open a VM, start with profile and mode,
   confirm, refused resume), and the phone-size frame.

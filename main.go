@@ -43,7 +43,12 @@ Environment:
 
 Requires: tart. Start and Restart ask for a resource profile, then a window or
 headless. Tart cannot change either on a running VM; they apply on the next boot.
-Settings and profiles: ~/.config/tartui.
+
+Profiles: ~/.config/tartui/profiles, one per line: name vcpu memory_gib
+  (for example: medium 4 6). Blank lines and # comments are skipped.
+  Built in when the file is missing or has no valid line: small 2 4,
+  medium 4 6, large 6 6, xlarge 6 8.
+Settings: ~/.config/tartui.
 Logs: ~/Library/Logs/tartui/<name>.log
 `
 

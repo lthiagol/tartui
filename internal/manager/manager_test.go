@@ -135,6 +135,30 @@ func TestStartReportsReasonAfterTwoFailures(t *testing.T) {
 	}
 }
 
+// TestStartSaysStillStartingWhileTartRunIsUp pins the "still starting" branch:
+// a boot that is slow, not dead, leaves tart run up past the timeout. Start
+// reports it and does not launch a second tart run.
+func TestStartSaysStillStartingWhileTartRunIsUp(t *testing.T) {
+	h := setup(t)
+	h.env.AddVM(fake.VM{Name: "slow", State: "stopped", CPUs: 2, MemBytes: 4 << 30, BootStalls: true})
+
+	err := h.mgr.Start("slow", "headless")
+	if err == nil || !strings.Contains(err.Error(), "still starting") {
+		t.Fatalf("err = %v, want a still-starting error", err)
+	}
+	h.saidContains(t, "slow has not reached 'running' yet, but its tart process is still up.")
+	h.saidContains(t, "It may still be booting")
+	if h.callsWith("run") != 1 {
+		t.Errorf("want one tart run, got %q", h.env.Calls)
+	}
+	if h.state(t, "slow") == "running" {
+		t.Error("the stalled VM should not be running")
+	}
+	if !h.mgr.RunAlive("slow") {
+		t.Error("the tart run process should still be up")
+	}
+}
+
 func TestStartRotatesPreviousLog(t *testing.T) {
 	h := setup(t)
 	h.env.AddVM(fake.VM{Name: "v", State: "stopped", CPUs: 2, MemBytes: 4 << 30})
@@ -178,7 +202,7 @@ func TestApplyProfileOnlyWhenDifferent(t *testing.T) {
 	}
 }
 
-func TestStopUsesShortTimeoutWhenNotRunning(t *testing.T) {
+func TestStopUsesGraceTimeoutWhileRunning(t *testing.T) {
 	h := setup(t)
 	h.env.AddVM(fake.VM{Name: "r", State: "running", CPUs: 2, MemBytes: 4 << 30})
 	if err := h.mgr.Stop("r", "running"); err != nil {
@@ -189,6 +213,20 @@ func TestStopUsesShortTimeoutWhenNotRunning(t *testing.T) {
 	}
 	if h.callsWith("stop --timeout 60 r") != 1 {
 		t.Errorf("want timeout 60: %q", h.env.Calls)
+	}
+}
+
+func TestStopUsesShortTimeoutWhenNotRunning(t *testing.T) {
+	h := setup(t)
+	h.env.AddVM(fake.VM{Name: "p", State: "paused", CPUs: 2, MemBytes: 4 << 30})
+	if err := h.mgr.Stop("p", "suspended"); err != nil {
+		t.Fatal(err)
+	}
+	if h.state(t, "p") != "stopped" {
+		t.Fatal("VM should be stopped")
+	}
+	if h.callsWith("stop --timeout 5 p") != 1 {
+		t.Errorf("want timeout 5 for a suspended VM: %q", h.env.Calls)
 	}
 }
 
