@@ -36,6 +36,9 @@ and `xlarge 6 8`.
   move into the header, and the VM list is one column of tap targets.
 - **Keys:** `↑`/`↓` move, `enter` opens or confirms, `esc` goes back or cancels,
   `r` refreshes, `q` quits.
+- **Long lists** scroll with the cursor. `↑ N more` and `↓ N more` mark the rows
+  out of view, and those rows cannot be clicked. Prompt titles and notes wrap to
+  the width of the pane instead of being cut.
 - **Mouse:** every VM row, action, confirm answer and footer button can be
   clicked. Your terminal must pass mouse events through.
 - **Start and Restart** ask for a profile, then headless or window. The profile
@@ -74,7 +77,8 @@ CLI, the process table, the lock state and the clock.
   `tart run`, checked against a stand-in `tart` shell script.
 - `internal/config`: profiles file and per-VM settings.
 - `internal/ui`: key and click flows (open a VM, start with profile and mode,
-  confirm, refused resume), and the phone-size frame.
+  confirm, refused resume), list scrolling, wrapped prompts, click targets, and
+  every screen drawn at phone sizes.
 - `smoke/`: builds the real binary and runs the CLI subcommands, the lifecycle
   through the manager and the TUI, and profile changes, against `smoke/fake-tart.sh`.
 
@@ -85,7 +89,8 @@ CLI, the process table, the lock state and the clock.
     internal/host         ps/pgrep/lsof/flock/sysctl (the real host)
     internal/config       settings and profiles (~/.config/tartui)
     internal/manager      VM operations, behind TartAPI and host.Host interfaces
-    internal/ui           Bubble Tea screens, layout and click regions
+    internal/ui           Bubble Tea screens: model, flows, keys, view, components,
+                          Block layout with click targets, theme
     internal/fake         in-memory tart, host and clock for tests
     smoke/                smoke tests and the shell fake tart
 
