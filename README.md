@@ -36,6 +36,14 @@ and `xlarge 6 8`.
   move into the header, and the VM list is one column of tap targets.
 - **Keys:** `↑`/`↓` move, `enter` opens or confirms, `esc` goes back or cancels,
   `r` refreshes, `q` quits.
+- **Live:** the list reads the VMs again every 3 seconds while no operation
+  runs. A running VM's actions screen shows its size and, when known, what it
+  costs the host: `2 vCPU · 4.0 GiB · host 12.3% CPU, 2.1 GiB`. An operation
+  shows its last progress lines while it runs. While tartui checks something
+  before a prompt (the profile, the resume, the host budget) it shows
+  `Checking…`, and `esc` cancels the check. A note about the VM you opened is
+  shown on its actions screen; on the list, the last note is on the line above
+  the keys.
 - **Long lists** scroll with the cursor. `↑ N more` and `↓ N more` mark the rows
   out of view, and those rows cannot be clicked. Prompt titles and notes wrap to
   the width of the pane instead of being cut.
@@ -77,8 +85,9 @@ CLI, the process table, the lock state and the clock.
   `tart run`, checked against a stand-in `tart` shell script.
 - `internal/config`: profiles file and per-VM settings.
 - `internal/ui`: key and click flows (open a VM, start with profile and mode,
-  confirm, refused resume), list scrolling, wrapped prompts, click targets, and
-  every screen drawn at phone sizes.
+  confirm, refused resume), list scrolling, wrapped prompts, click targets, every
+  screen drawn at phone sizes, live progress, the refresh timer, cancelled
+  checks, and that drawing never asks the host.
 - `smoke/`: builds the real binary and runs the CLI subcommands, the lifecycle
   through the manager and the TUI, and profile changes, against `smoke/fake-tart.sh`.
 

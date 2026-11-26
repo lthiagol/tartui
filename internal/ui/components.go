@@ -235,10 +235,9 @@ func (m Model) statusPane(w, h int) Block {
 		b = append(b, paint("none", theme.Muted, nil, false))
 	}
 	running, cpus, mem := m.totals()
-	hostCPUs, hostMem := m.mgr.Host.CPUs(), m.mgr.Host.MemBytes()
 	memCap := "unknown"
-	if hostMem > 0 {
-		memCap = gibText(hostMem)
+	if m.hostMem > 0 {
+		memCap = gibText(m.hostMem)
 	}
 	b = append(b, "",
 		stateDot("running")+paint(" running  ", theme.Muted, nil, false)+stateDot("suspended")+paint(" suspended", theme.Muted, nil, false),
@@ -247,12 +246,26 @@ func (m Model) statusPane(w, h int) Block {
 		paint("Running VMs", theme.Focus, nil, true),
 		paint(fmt.Sprintf("%d of %d", running, len(m.vms)), theme.Text, nil, false),
 		"",
-		bar("vCPU", float64(cpus), float64(hostCPUs),
-			fmt.Sprint(cpus), manager.CPUTotal(hostCPUs)),
-		bar("memory", gibf(mem), gibf(hostMem),
+		bar("vCPU", float64(cpus), float64(m.hostCPUs),
+			fmt.Sprint(cpus), manager.CPUTotal(m.hostCPUs)),
+		bar("memory", gibf(mem), gibf(m.hostMem),
 			gibText(mem), memCap),
 	)
 	return box("Status", textBlock(indent(b), w-2), w, h, false)
+}
+
+// resourceLine is the current VM's size and, when it runs and its host usage is
+// known, what it costs the host: "2 vCPU · 4.0 GiB · host 12.3% CPU, 2.1 GiB".
+// It is empty when neither is known.
+func (m Model) resourceLine() string {
+	var parts []string
+	if m.cur.CPUs > 0 && m.cur.MemBytes > 0 {
+		parts = append(parts, fmt.Sprintf("%d vCPU · %.1f GiB", m.cur.CPUs, gibf(m.cur.MemBytes)))
+	}
+	if u, ok := m.usage[m.cur.Name]; ok && m.cur.State == "running" {
+		parts = append(parts, fmt.Sprintf("host %.1f%% CPU, %.1f GiB", u.cpu, gibf(u.rss)))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // footBtn is a footer button: the text shown and the key it presses.
@@ -267,6 +280,10 @@ func (m Model) footerButtons() []footBtn {
 		return []footBtn{{"esc back", "esc"}, {"q quit", "q"}}
 	case scrChoose:
 		return []footBtn{{"esc cancel", "esc"}}
+	case scrBusy:
+		if m.op == nil {
+			return []footBtn{{"esc cancel", "esc"}}
+		}
 	}
 	return []footBtn{{"ctrl+c quit", "ctrl+c"}}
 }
@@ -286,7 +303,7 @@ func (m Model) footerBar(w int) Block {
 
 // mainPane is the VM list, the action menu, a prompt or the spinner, in a
 // bordered pane of w x h. Its list scrolls in the space the text above and
-// below it leaves.
+// below it leaves. A list error shows on every screen.
 func (m *Model) mainPane(w, h int) Block {
 	iw := w - 2  // inside the border
 	tw := iw - 1 // text width, after one column of padding
@@ -296,12 +313,13 @@ func (m *Model) mainPane(w, h int) Block {
 	var head, tail []Block
 	var list func(avail int) Block
 
+	if m.listErr != nil {
+		head = append(head, textBlock(paneLines("tart list failed: "+m.listErr.Error(), tw, styled(theme.Danger, false)), iw))
+		head = append(head, text(""))
+	}
+
 	switch m.screen {
 	case scrList:
-		if m.listErr != nil {
-			head = append(head, textBlock(paneLines("tart list failed: "+m.listErr.Error(), tw, styled(theme.Danger, false)), iw))
-			head = append(head, text(""))
-		}
 		if len(m.vms) == 0 && m.listErr == nil {
 			head = append(head, text(" "+paint("No local Tart virtual machines.", theme.Muted, nil, false)))
 		}
@@ -331,7 +349,11 @@ func (m *Model) mainPane(w, h int) Block {
 
 	case scrActions:
 		title = m.cur.Name
-		head = append(head, text(" "+pill(m.cur.State, stateColor(m.cur.State)), ""))
+		head = append(head, text(" "+pill(m.cur.State, stateColor(m.cur.State))))
+		if res := m.resourceLine(); res != "" {
+			head = append(head, textBlock(paneLines(res, tw, styled(theme.Dim, false)), iw))
+		}
+		head = append(head, text(""))
 		list = func(avail int) Block {
 			return listBlock(&m.actList, len(m.actions), avail, iw, "action", func(i int) string {
 				a := m.actions[i]
@@ -341,12 +363,13 @@ func (m *Model) mainPane(w, h int) Block {
 				})
 			})
 		}
-		for _, n := range m.notes {
-			tail = append(tail, text(append([]string{""}, paneLines("• "+n, tw, styled(theme.Warn, false))...)...))
-		}
+		tail = m.noteBlocks(iw, tw)
 
 	case scrChoose:
 		title = m.cur.Name
+		for _, wn := range m.warns {
+			head = append(head, textBlock(paneLines(wn, tw, styled(theme.Warn, false)), iw))
+		}
 		lines := strings.Split(m.ch.title, "\n")
 		for i, l := range lines {
 			if i == len(lines)-1 {
@@ -374,10 +397,15 @@ func (m *Model) mainPane(w, h int) Block {
 				})
 			}
 		}
+		tail = m.noteBlocks(iw, tw)
 
 	case scrBusy:
 		title = m.cur.Name
 		head = append(head, text(" "+paint(m.spin.View(), theme.Brand, nil, false)+" "+paint(m.busyTitle, theme.Text, nil, true)))
+		// The last few progress lines, dimmed, under the spinner.
+		for _, l := range m.live[max(len(m.live)-3, 0):] {
+			head = append(head, textBlock(paneLines(l, tw, styled(theme.Dim, false)), iw))
+		}
 	}
 
 	avail := max(h-2-blocksHeight(head)-blocksHeight(tail), 1)
@@ -387,4 +415,26 @@ func (m *Model) mainPane(w, h int) Block {
 	}
 	parts = append(parts, tail...)
 	return box(title, vstack(parts...), w, h, true)
+}
+
+// noteBlocks draws the current VM's notes, each after a blank line, newest last.
+func (m Model) noteBlocks(iw, tw int) []Block {
+	if m.notesVM != m.cur.Name {
+		return nil
+	}
+	var out []Block
+	for _, n := range m.notes {
+		out = append(out, textBlock(append([]string{""}, paneLines("• "+n, tw, styled(theme.Warn, false))...), iw))
+	}
+	return out
+}
+
+// statusBar is the list screen's line above the keybar: the last note, cut to
+// the width.
+func (m Model) statusBar(w int) Block {
+	if len(m.notes) == 0 {
+		return blank(w, 1)
+	}
+	line := truncate("• "+m.notes[len(m.notes)-1], w-2)
+	return textBlock([]string{" " + paint(line, theme.Warn, nil, false)}, w)
 }

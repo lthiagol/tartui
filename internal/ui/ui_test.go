@@ -61,11 +61,23 @@ func drain(t *testing.T, m Model, cmd tea.Cmd) Model {
 
 func setup(t *testing.T) (*fake.Env, Model) {
 	t.Helper()
+	return setupWith(t, nil)
+}
+
+// setupWith is setup with the fake environment prepared first, for tests whose
+// host totals or VMs must be in place before the UI reads them. The refresh
+// timer is off: a test sends tickMsg itself.
+func setupWith(t *testing.T, prep func(env *fake.Env)) (*fake.Env, Model) {
+	t.Helper()
 	home := t.TempDir()
 	env := fake.New(home)
+	if prep != nil {
+		prep(env)
+	}
 	mgr := env.Manager(filepath.Join(home, "cfg"), filepath.Join(home, "logs"))
 	m := New(mgr)
-	m = send(t, m, m.Init()())
+	m.every = 0
+	m = drain(t, m, m.Init())
 	return env, m
 }
 
@@ -201,7 +213,13 @@ func mustList(t *testing.T, m Model) []manager.VMInfo {
 // sized returns a model with a terminal of the given size and the VMs loaded.
 func sized(t *testing.T, w, h int) (*fake.Env, Model) {
 	t.Helper()
-	env, m := setup(t)
+	return sizedWith(t, w, h, nil)
+}
+
+// sizedWith is sized with the fake environment prepared first (see setupWith).
+func sizedWith(t *testing.T, w, h int, prep func(env *fake.Env)) (*fake.Env, Model) {
+	t.Helper()
+	env, m := setupWith(t, prep)
 	m = send(t, m, tea.WindowSizeMsg{Width: w, Height: h})
 	return env, m
 }
@@ -297,10 +315,11 @@ func TestClicksOnBorderAndBlankFooterDoNothing(t *testing.T) {
 	addVMs(env, 15)
 	m = send(t, m, refreshed{vms: mustList(t, m)})
 
-	// The phone frame is 16 rows: header, the panel from row 1 to 14, keybar on
-	// row 15. The panel's bottom border is row 14.
+	// The phone frame is 16 rows: header, the panel from row 1 to 13, the list's
+	// status line on row 14, keybar on row 15. The panel's bottom border is row 13.
 	before := m
-	m = click(t, m, 5, 14)  // bottom border
+	m = click(t, m, 5, 13)  // bottom border
+	m = click(t, m, 5, 14)  // status line, empty
 	m = click(t, m, 45, 15) // keybar, past the buttons
 	if m.screen != before.screen || m.vmList.cursor != before.vmList.cursor {
 		t.Errorf("clicks on the border or the blank keybar changed the screen: screen=%v cursor=%d", m.screen, m.vmList.cursor)
@@ -319,8 +338,8 @@ func TestListScrollsWithCursor(t *testing.T) {
 	if !strings.Contains(view, "vm14") {
 		t.Fatalf("cursor row vm14 is not drawn:\n%s", view)
 	}
-	if !strings.Contains(view, "↑ 4 more") {
-		t.Errorf("scrolled list should say 4 more above:\n%s", view)
+	if !strings.Contains(view, "↑ 5 more") {
+		t.Errorf("scrolled list should say 5 more above:\n%s", view)
 	}
 	if strings.Contains(view, "vm00") {
 		t.Errorf("vm00 is scrolled out of view but still drawn:\n%s", view)
@@ -367,8 +386,7 @@ func TestSuspendWarningWrapsInFull(t *testing.T) {
 }
 
 func TestUnknownHostTotalsShowUnknown(t *testing.T) {
-	env, m := sized(t, 100, 26)
-	env.CPUCount, env.Mem = 0, 0
+	env, m := sizedWith(t, 100, 26, func(env *fake.Env) { env.CPUCount, env.Mem = 0, 0 })
 	env.AddVM(fake.VM{Name: "alpha", State: "running", CPUs: 2, MemBytes: 4 << 30})
 	env.HoldImage("alpha")
 	m = send(t, m, refreshed{vms: mustList(t, m)})

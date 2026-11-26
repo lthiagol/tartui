@@ -10,6 +10,29 @@ import (
 	"tartui/internal/manager"
 )
 
+// The results of the lookups that run before an action.
+
+// resumeCheck is what Unsuspend needs before it starts a VM.
+type resumeCheck struct {
+	err   error
+	mode  string // the mode the VM was last started with, when saved is set
+	saved bool
+}
+
+// bootChoices is what Start and Restart need before they ask for a profile.
+type bootChoices struct {
+	profiles []config.Profile
+	warns    []string
+	def      string
+	reason   string
+}
+
+// budgetCheck is the host budget for a boot.
+type budgetCheck struct {
+	budget manager.Budget
+	err    error
+}
+
 // actionsFor lists what a VM in this state can do.
 func actionsFor(state string) []string {
 	var out []string
@@ -32,9 +55,10 @@ func (m Model) act(action string) (Model, tea.Cmd) {
 	switch action {
 	case actBack:
 		m.screen = scrList
-		return m, m.refreshCmd()
+		m.setNotes(name)
+		return m.refreshNow()
 	case actRefresh:
-		return m, m.refreshCmd()
+		return m.refreshNow()
 	case actStart:
 		return m.bootFlow(func(m Model, profile config.Profile, mode string) (Model, tea.Cmd) {
 			return m.busy("Starting "+name+"...", func(mg *manager.Manager) error {
@@ -67,28 +91,38 @@ func (m Model) act(action string) (Model, tea.Cmd) {
 			})
 		})
 	case actSuspend:
-		title := "Suspend " + name + "?"
-		if warns := m.mgr.SuspendWarnings(name); len(warns) > 0 {
-			title = strings.Join(warns, "\n") + "\n" + title
-		}
-		return m.confirm(title, true, func(m Model) (Model, tea.Cmd) {
-			return m.busy("Suspending "+name+"...", func(mg *manager.Manager) error {
-				return mg.Suspend(name)
+		return lookup(m, func(mg *manager.Manager) []string {
+			return mg.SuspendWarnings(name)
+		}, func(m Model, warns []string) (Model, tea.Cmd) {
+			title := "Suspend " + name + "?"
+			if len(warns) > 0 {
+				title = strings.Join(warns, "\n") + "\n" + title
+			}
+			return m.confirm(title, true, func(m Model) (Model, tea.Cmd) {
+				return m.busy("Suspending "+name+"...", func(mg *manager.Manager) error {
+					return mg.Suspend(name)
+				})
 			})
 		})
 	case actUnsuspend:
-		if err := m.mgr.CheckResume(name); err != nil {
-			m.notes = []string{err.Error()}
-			return m, nil
-		}
-		if mode, ok := m.mgr.SavedMode(name); ok {
-			return m.busy("Starting "+name+"...", func(mg *manager.Manager) error {
-				return mg.Start(name, mode)
-			})
-		}
-		return m.modePrompt(name, func(m Model, mode string) (Model, tea.Cmd) {
-			return m.busy("Starting "+name+"...", func(mg *manager.Manager) error {
-				return mg.Start(name, mode)
+		return lookup(m, func(mg *manager.Manager) resumeCheck {
+			c := resumeCheck{err: mg.CheckResume(name)}
+			c.mode, c.saved = mg.SavedMode(name)
+			return c
+		}, func(m Model, c resumeCheck) (Model, tea.Cmd) {
+			if c.err != nil {
+				m.setNotes(name, c.err.Error())
+				return m.toActions()
+			}
+			if c.saved {
+				return m.busy("Starting "+name+"...", func(mg *manager.Manager) error {
+					return mg.Start(name, c.mode)
+				})
+			}
+			return m.modePrompt(name, func(m Model, mode string) (Model, tea.Cmd) {
+				return m.busy("Starting "+name+"...", func(mg *manager.Manager) error {
+					return mg.Start(name, mode)
+				})
 			})
 		})
 	case actKill:
@@ -101,49 +135,57 @@ func (m Model) act(action string) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// bootFlow asks for a profile and a display mode, checks the host budget, and
-// then calls next. Used by Start and Restart.
+// bootFlow looks up the profiles, asks for one and a display mode, checks the
+// host budget, and then calls next. Used by Start and Restart. The profile
+// file's warnings stay on the prompts until the flow ends.
 func (m Model) bootFlow(next func(m Model, profile config.Profile, mode string) (Model, tea.Cmd)) (Model, tea.Cmd) {
 	name := m.cur.Name
-	profiles, warns := m.mgr.Profiles()
-	m.notes = warns
-
-	def, reason := m.mgr.DefaultProfile(name, profiles)
-	var opts []option
-	cursor := 0
-	for i, p := range profiles {
-		tag := ""
-		if p.Name == def {
-			cursor = i
-			tag = "  (" + reason + ")"
-		}
-		label := fmt.Sprintf("%-8s %s%s", p.Name,
-			manager.ResourceLabel(p.CPUs, p.MemBytes()), tag)
-		opts = append(opts, option{label, p.Name})
-	}
-
-	return m.choose(name+"  ·  resources for this boot", opts, cursor, scrActions,
-		func(m Model, profileName string) (Model, tea.Cmd) {
-			var profile config.Profile
-			for _, p := range profiles {
-				if p.Name == profileName {
-					profile = p
-				}
+	return lookup(m, func(mg *manager.Manager) bootChoices {
+		profiles, warns := mg.Profiles()
+		def, reason := mg.DefaultProfile(name, profiles)
+		return bootChoices{profiles: profiles, warns: warns, def: def, reason: reason}
+	}, func(m Model, c bootChoices) (Model, tea.Cmd) {
+		m.warns = c.warns
+		var opts []option
+		cursor := 0
+		for i, p := range c.profiles {
+			tag := ""
+			if p.Name == c.def {
+				cursor = i
+				tag = "  (" + c.reason + ")"
 			}
-			return m.modePrompt(name, func(m Model, mode string) (Model, tea.Cmd) {
-				b, err := m.mgr.CheckBudget(name, profile.CPUs, profile.MemBytes())
-				if err != nil {
-					m.notes = []string{err.Error()}
-					return m.toActions()
+			label := fmt.Sprintf("%-8s %s%s", p.Name,
+				manager.ResourceLabel(p.CPUs, p.MemBytes()), tag)
+			opts = append(opts, option{label, p.Name})
+		}
+
+		return m.choose(name+"  ·  resources for this boot", opts, cursor, scrActions,
+			func(m Model, profileName string) (Model, tea.Cmd) {
+				var profile config.Profile
+				for _, p := range c.profiles {
+					if p.Name == profileName {
+						profile = p
+					}
 				}
-				if !b.Over {
-					return next(m, profile, mode)
-				}
-				return m.confirm(b.Message()+"\nStart "+name+" anyway?", false, func(m Model) (Model, tea.Cmd) {
-					return next(m, profile, mode)
+				return m.modePrompt(name, func(m Model, mode string) (Model, tea.Cmd) {
+					return lookup(m, func(mg *manager.Manager) budgetCheck {
+						b, err := mg.CheckBudget(name, profile.CPUs, profile.MemBytes())
+						return budgetCheck{budget: b, err: err}
+					}, func(m Model, bc budgetCheck) (Model, tea.Cmd) {
+						if bc.err != nil {
+							m.setNotes(name, bc.err.Error())
+							return m.toActions()
+						}
+						if !bc.budget.Over {
+							return next(m, profile, mode)
+						}
+						return m.confirm(bc.budget.Message()+"\nStart "+name+" anyway?", false, func(m Model) (Model, tea.Cmd) {
+							return next(m, profile, mode)
+						})
+					})
 				})
 			})
-		})
+	})
 }
 
 // modePrompt asks for headless or window, then calls next.

@@ -44,6 +44,11 @@ func (m Model) size() (int, int) {
 func (m *Model) render() Block {
 	w, h := m.size()
 	bodyH := h - 2
+	// The list screen has a status line above the keybar.
+	list := m.screen == scrList
+	if list {
+		bodyH--
+	}
 
 	var body Block
 	if w < phoneBreak {
@@ -51,7 +56,12 @@ func (m *Model) render() Block {
 	} else {
 		body = hstack(m.statusPane(sideW, bodyH), m.mainPane(w-sideW, bodyH))
 	}
-	return fit(vstack(m.headerBar(w), body, m.footerBar(w)), w, h)
+	parts := []Block{m.headerBar(w), body}
+	if list {
+		parts = append(parts, m.statusBar(w))
+	}
+	parts = append(parts, m.footerBar(w))
+	return fit(vstack(parts...), w, h)
 }
 
 // totals sums the running VMs' configured sizes.
@@ -79,7 +89,7 @@ func (m Model) headerBar(w int) Block {
 		right = paint(fmt.Sprintf("%d VMs", len(m.vms)), theme.Sub, nil, false) + sep +
 			paint(fmt.Sprintf("%d running", running), theme.Good, nil, false) + sep +
 			paint(fmt.Sprintf("host %s CPU · %s",
-				manager.CPUTotal(m.mgr.Host.CPUs()), manager.MemTotal(m.mgr.Host.MemBytes())), theme.Dim, nil, false)
+				manager.CPUTotal(m.hostCPUs), manager.MemTotal(m.hostMem)), theme.Dim, nil, false)
 	}
 	gap := max(w-lipgloss.Width(left)-lipgloss.Width(right), 1)
 	return textBlock([]string{left + strings.Repeat(" ", gap) + right}, w)

@@ -16,6 +16,8 @@ func (m Model) handleKey(k string) (Model, tea.Cmd) {
 		return m.keyActions(k)
 	case scrChoose:
 		return m.keyChoose(k)
+	case scrBusy:
+		return m.keyBusy(k)
 	}
 	return m, nil
 }
@@ -54,13 +56,13 @@ func (m Model) keyList(k string) (Model, tea.Cmd) {
 			return m, nil
 		}
 		m.cur = m.vms[m.vmList.cursor]
-		m.notes = nil
+		m.setNotes(m.cur.Name)
 		m.actList = listView{}
 		m.actions = actionsFor(m.cur.State)
 		m.screen = scrActions
-		return m, m.refreshCmd()
+		return m.refreshNow()
 	case "r":
-		return m, m.refreshCmd()
+		return m.refreshNow()
 	case "q":
 		return m, tea.Quit
 	}
@@ -79,12 +81,14 @@ func (m Model) keyActions(k string) (Model, tea.Cmd) {
 		}
 	case "esc":
 		m.screen = scrList
-		m.notes = nil
-		return m, m.refreshCmd()
+		m.setNotes(m.cur.Name)
+		return m.refreshNow()
+	case "r":
+		return m.refreshNow()
 	case "q":
 		return m, tea.Quit
 	case "enter":
-		m.notes = nil
+		m.setNotes(m.cur.Name)
 		return m.act(m.actions[m.actList.cursor])
 	}
 	return m, nil
@@ -102,10 +106,23 @@ func (m Model) keyChoose(k string) (Model, tea.Cmd) {
 			m.ch.list.cursor++
 		}
 	case "esc":
+		m.warns = nil
 		m.screen = m.ch.back
 		return m, nil
 	case "enter":
 		return m.ch.next(m, m.ch.opts[m.ch.list.cursor].value)
+	}
+	return m, nil
+}
+
+// keyBusy handles keys while a lookup or an operation runs. Esc cancels a
+// lookup, and the flow's result is then dropped. An operation cannot be
+// cancelled, so its keys are ignored.
+func (m Model) keyBusy(k string) (Model, tea.Cmd) {
+	if k == "esc" && m.op == nil {
+		m.seq++
+		m.queue = nil
+		return m.toActions()
 	}
 	return m, nil
 }
