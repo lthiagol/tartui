@@ -1,10 +1,12 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
@@ -23,6 +25,14 @@ func key(s string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyEscape}
 	case "down":
 		return tea.KeyPressMsg{Code: tea.KeyDown}
+	case "up":
+		return tea.KeyPressMsg{Code: tea.KeyUp}
+	case "left":
+		return tea.KeyPressMsg{Code: tea.KeyLeft}
+	case "right":
+		return tea.KeyPressMsg{Code: tea.KeyRight}
+	case "tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab}
 	}
 	r := []rune(s)[0]
 	return tea.KeyPressMsg{Code: r, Text: s}
@@ -86,7 +96,7 @@ func TestListShowsVMsWithoutQuit(t *testing.T) {
 	env.AddVM(fake.VM{Name: "alpha", State: "stopped", CPUs: 2, MemBytes: 4 << 30})
 	m = send(t, m, refreshed{vms: mustList(t, m)})
 	view := m.View().Content
-	if !strings.Contains(view, "alpha") || !strings.Contains(view, "4 GiB") || !strings.Contains(view, "0 of 1") || strings.Contains(view, "Quit") {
+	if !strings.Contains(view, "alpha") || !strings.Contains(view, "4.0G") || !strings.Contains(view, "Machines") || strings.Contains(view, "Quit") {
 		t.Errorf("list view missing content:\n%s", view)
 	}
 }
@@ -98,17 +108,17 @@ func TestEnterOpensActionsAndEscGoesBack(t *testing.T) {
 	m = send(t, m, refreshed{vms: mustList(t, m)})
 
 	m = send(t, m, key("enter"))
-	if m.screen != scrActions || m.cur.Name != "alpha" {
-		t.Fatalf("screen=%v cur=%q", m.screen, m.cur.Name)
+	if m.focus != focusDetail || m.mode != dActions || m.cur.Name != "alpha" {
+		t.Fatalf("focus=%v mode=%v cur=%q", m.focus, m.mode, m.cur.Name)
 	}
-	want := []string{actStop, actRestart, actSuspend, actKill, actBack}
+	want := []string{actStop, actRestart, actSuspend, actKill}
 	if strings.Join(m.actions, ",") != strings.Join(want, ",") {
 		t.Errorf("running actions = %v", m.actions)
 	}
 
 	m = send(t, m, key("esc"))
-	if m.screen != scrList {
-		t.Errorf("esc should return to the list, screen=%v", m.screen)
+	if m.focus != focusList {
+		t.Errorf("esc should return to the list, focus=%v", m.focus)
 	}
 }
 
@@ -121,16 +131,16 @@ func TestStopAfterConfirmShutsVMDown(t *testing.T) {
 
 	// Stop is the first action; the confirm prompt defaults to Yes.
 	m = send(t, m, key("enter"))
-	if m.screen != scrChoose {
-		t.Fatalf("expected confirm prompt, screen=%v", m.screen)
+	if m.mode != dPrompt {
+		t.Fatalf("expected confirm prompt, mode=%v", m.mode)
 	}
 	m = send(t, m, key("enter"))
 
 	if vm.State != "stopped" {
 		t.Errorf("VM state = %s, want stopped", vm.State)
 	}
-	if m.screen != scrActions {
-		t.Errorf("after the action the actions menu should return, screen=%v", m.screen)
+	if m.mode != dActions {
+		t.Errorf("after the action the actions should return, mode=%v", m.mode)
 	}
 }
 
@@ -155,14 +165,14 @@ func TestStartFlowAsksProfileThenModeAndBoots(t *testing.T) {
 	m = send(t, m, refreshed{vms: mustList(t, m)})
 	m = send(t, m, key("enter")) // open the VM
 	m = send(t, m, key("enter")) // Start
-	if m.screen != scrChoose || !strings.Contains(m.ch.title, "resources") {
-		t.Fatalf("expected profile prompt, screen=%v title=%q", m.screen, m.ch.title)
+	if m.mode != dPrompt || m.ch.flow != actStart || m.ch.step != "Profile" {
+		t.Fatalf("expected the profile prompt, mode=%v flow=%q step=%q", m.mode, m.ch.flow, m.ch.step)
 	}
 	// Pick "medium", one row down from the preselected "small".
 	m = send(t, m, key("down"))
 	m = send(t, m, key("enter"))
-	if m.screen != scrChoose || !strings.Contains(m.ch.title, "display") {
-		t.Fatalf("expected mode prompt, screen=%v title=%q", m.screen, m.ch.title)
+	if m.mode != dPrompt || m.ch.step != "Display" {
+		t.Fatalf("expected the display prompt, mode=%v step=%q", m.mode, m.ch.step)
 	}
 	// Mode prompt: the first option, Headless.
 	m = send(t, m, key("enter"))
@@ -182,8 +192,8 @@ func TestUnsuspendOnLinuxRefusesWithReason(t *testing.T) {
 	m = send(t, m, key("enter"))
 	m = send(t, m, key("enter")) // Unsuspend is first for a suspended VM
 
-	if m.screen != scrActions {
-		t.Fatalf("should stay on actions, screen=%v", m.screen)
+	if m.mode != dActions {
+		t.Fatalf("should stay on actions, mode=%v", m.mode)
 	}
 	if len(m.notes) == 0 || !strings.Contains(strings.Join(m.notes, " "), "linux guest") {
 		t.Errorf("expected a refusal note, got %q", m.notes)
@@ -288,8 +298,8 @@ func TestClickingAVMRowOpensIt(t *testing.T) {
 	m = send(t, m, refreshed{vms: mustList(t, m)})
 
 	m = clickOn(t, m, target{kind: "vm", index: 0}, "alpha")
-	if m.screen != scrActions || m.cur.Name != "alpha" {
-		t.Fatalf("click should open alpha: screen=%v cur=%q", m.screen, m.cur.Name)
+	if m.focus != focusDetail || m.mode != dActions || m.cur.Name != "alpha" {
+		t.Fatalf("a tap should open alpha: focus=%v mode=%v cur=%q", m.focus, m.mode, m.cur.Name)
 	}
 }
 
@@ -298,10 +308,10 @@ func TestClickingYesRunsTheConfirm(t *testing.T) {
 	vm := env.AddVM(fake.VM{Name: "alpha", State: "running", CPUs: 2, MemBytes: 4 << 30})
 	env.HoldImage("alpha")
 	m = send(t, m, refreshed{vms: mustList(t, m)})
-	m = clickOn(t, m, target{kind: "vm", index: 0}, "alpha") // open alpha
+	m = clickOn(t, m, target{kind: "vm", index: 0}, "alpha") // select alpha
 	m = clickOn(t, m, target{kind: "action", index: 0}, "Stop")
-	if m.screen != scrChoose {
-		t.Fatalf("expected the confirm, screen=%v", m.screen)
+	if m.mode != dPrompt || m.ch.flow != actStop {
+		t.Fatalf("expected the stop confirm, mode=%v flow=%q", m.mode, m.ch.flow)
 	}
 	m = clickOn(t, m, target{kind: "opt", index: 0}, "Yes")
 
@@ -315,14 +325,15 @@ func TestClicksOnBorderAndBlankFooterDoNothing(t *testing.T) {
 	addVMs(env, 15)
 	m = send(t, m, refreshed{vms: mustList(t, m)})
 
-	// The phone frame is 16 rows: header, the panel from row 1 to 13, the list's
-	// status line on row 14, keybar on row 15. The panel's bottom border is row 13.
+	// The phone frame is 16 rows: the header on row 0, the panel from row 1 to
+	// 14, and the keybar on row 15. The panel's bottom border is row 14.
 	before := m
-	m = click(t, m, 5, 13)  // bottom border
-	m = click(t, m, 5, 14)  // status line, empty
+	m = click(t, m, 5, 14)  // bottom border
+	m = click(t, m, 5, 1)   // top border
 	m = click(t, m, 45, 15) // keybar, past the buttons
-	if m.screen != before.screen || m.vmList.cursor != before.vmList.cursor {
-		t.Errorf("clicks on the border or the blank keybar changed the screen: screen=%v cursor=%d", m.screen, m.vmList.cursor)
+	m = click(t, m, 5, 0)   // header
+	if m.focus != before.focus || m.vmList.cursor != before.vmList.cursor || m.mode != before.mode {
+		t.Errorf("clicks on the border, header or blank keybar changed the screen: focus=%v cursor=%d", m.focus, m.vmList.cursor)
 	}
 }
 
@@ -338,8 +349,8 @@ func TestListScrollsWithCursor(t *testing.T) {
 	if !strings.Contains(view, "vm14") {
 		t.Fatalf("cursor row vm14 is not drawn:\n%s", view)
 	}
-	if !strings.Contains(view, "↑ 5 more") {
-		t.Errorf("scrolled list should say 5 more above:\n%s", view)
+	if !strings.Contains(view, "↑ 4 more") {
+		t.Errorf("scrolled list should say 4 more above:\n%s", view)
 	}
 	if strings.Contains(view, "vm00") {
 		t.Errorf("vm00 is scrolled out of view but still drawn:\n%s", view)
@@ -354,8 +365,8 @@ func TestListScrollsWithCursor(t *testing.T) {
 		t.Errorf("visible vm14 has no click target")
 	}
 	m = clickOn(t, m, target{kind: "vm", index: 14}, "vm14")
-	if m.screen != scrActions || m.cur.Name != "vm14" {
-		t.Errorf("clicking vm14 should open it: screen=%v cur=%q", m.screen, m.cur.Name)
+	if m.focus != focusDetail || m.cur.Name != "vm14" {
+		t.Errorf("tapping vm14 should open it: focus=%v cur=%q", m.focus, m.cur.Name)
 	}
 }
 
@@ -368,8 +379,8 @@ func TestSuspendWarningWrapsInFull(t *testing.T) {
 	m = send(t, m, key("down"))  // Restart
 	m = send(t, m, key("down"))  // Suspend
 	m = send(t, m, key("enter")) // the suspend confirm
-	if m.screen != scrChoose {
-		t.Fatalf("expected the suspend prompt, screen=%v", m.screen)
+	if m.mode != dPrompt || m.ch.flow != actSuspend {
+		t.Fatalf("expected the suspend prompt, mode=%v flow=%q", m.mode, m.ch.flow)
 	}
 
 	view := m.View().Content
@@ -392,11 +403,11 @@ func TestUnknownHostTotalsShowUnknown(t *testing.T) {
 	m = send(t, m, refreshed{vms: mustList(t, m)})
 
 	view := m.View().Content
-	if !strings.Contains(view, "host unknown CPU") || !strings.Contains(view, "unknown") {
-		t.Errorf("unknown host totals should say unknown:\n%s", view)
+	if !strings.Contains(view, "2/?") {
+		t.Errorf("unknown host totals should show ? against the used value:\n%s", view)
 	}
-	if !strings.Contains(view, "2/unknown") {
-		t.Errorf("the vCPU bar should show the value against unknown:\n%s", view)
+	if strings.Contains(view, "▰") {
+		t.Errorf("an unknown total should draw no gauge fill:\n%s", view)
 	}
 }
 
@@ -404,7 +415,7 @@ func TestUnknownHostTotalsShowUnknown(t *testing.T) {
 // must be exactly the terminal's size, and every click target must lie inside
 // it, whatever the content.
 func TestEveryScreenFitsTheFrame(t *testing.T) {
-	sizes := [][2]int{{40, 16}, {50, 16}, {50, 40}, {80, 24}, {100, 26}}
+	sizes := [][2]int{{40, 16}, {50, 16}, {50, 40}, {80, 24}, {100, 26}, {140, 40}}
 	for _, sz := range sizes {
 		w, h := sz[0], sz[1]
 		env, m := sized(t, w, h)
@@ -424,8 +435,13 @@ func TestEveryScreenFitsTheFrame(t *testing.T) {
 				m = send(t, m, key("down"))
 				return send(t, m, key("enter")) // suspend confirm
 			},
+			"profile": func(m Model) Model {
+				m = send(t, m, key("enter")) // open lin
+				m = send(t, m, key("down"))  // Restart
+				return send(t, m, key("enter"))
+			},
 			"busy": func(m Model) Model {
-				m, _ = m.busy("Starting vm00...", func(*manager.Manager) error { return nil })
+				m, _ = m.busy("Starting vm00...", "started", func(*manager.Manager) error { return nil })
 				return m
 			},
 		}
@@ -447,5 +463,627 @@ func TestEveryScreenFitsTheFrame(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// frameLines is the frame as text, one entry per row, without colour.
+func frameLines(m Model) []string {
+	return strings.Split(ansi.Strip(m.View().Content), "\n")
+}
+
+// rowWith returns the first frame row that holds every part.
+func rowWith(t *testing.T, m Model, parts ...string) string {
+	t.Helper()
+	for _, l := range frameLines(m) {
+		ok := true
+		for _, p := range parts {
+			if !strings.Contains(l, p) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return l
+		}
+	}
+	t.Fatalf("no row holds %q in:\n%s", parts, m.View().Content)
+	return ""
+}
+
+// twoVMs adds alpha (running, with its host usage held) and beta (stopped).
+func twoVMs(env *fake.Env) {
+	env.AddVM(fake.VM{Name: "alpha", State: "running", CPUs: 2, MemBytes: 4 << 30})
+	env.HoldImage("alpha")
+	env.AddVM(fake.VM{Name: "beta", State: "stopped", CPUs: 4, MemBytes: 6 << 30})
+}
+
+func TestWideFrameShowsTheListAndTheSelectedDetail(t *testing.T) {
+	_, m := sizedWith(t, 100, 30, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+
+	view := m.View().Content
+	for _, want := range []string{"Machines", "beta", "alpha"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("wide frame misses %q:\n%s", want, view)
+		}
+	}
+	// The detail's top border carries the VM's name and its state.
+	top := frameLines(m)[1]
+	if !strings.Contains(top, "─ alpha ") || !strings.Contains(top, "running") {
+		t.Errorf("detail title row = %q, want alpha and running", top)
+	}
+	if !strings.Contains(view, "2 vCPU · 4.0 GiB") {
+		t.Errorf("spec line missing:\n%s", view)
+	}
+}
+
+func TestDownOnTheListChangesTheDetail(t *testing.T) {
+	_, m := sizedWith(t, 100, 30, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	if m.cur.Name != "alpha" {
+		t.Fatalf("the first VM should be on show, cur=%q", m.cur.Name)
+	}
+
+	m = send(t, m, key("down"))
+	if m.cur.Name != "beta" || m.focus != focusList {
+		t.Errorf("down should move the detail to beta and keep the list focus: cur=%q focus=%v", m.cur.Name, m.focus)
+	}
+	if top := frameLines(m)[1]; !strings.Contains(top, "─ beta ") {
+		t.Errorf("detail title row = %q, want beta", top)
+	}
+}
+
+func TestEnterAndTabFocusTheDetailAndEnterRunsTheAction(t *testing.T) {
+	_, m := sizedWith(t, 100, 30, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+
+	m = send(t, m, key("tab"))
+	if m.focus != focusDetail {
+		t.Fatalf("tab should focus the detail, focus=%v", m.focus)
+	}
+	m = send(t, m, key("tab"))
+	if m.focus != focusList {
+		t.Fatalf("tab again should focus the list, focus=%v", m.focus)
+	}
+	m = send(t, m, key("right"))
+	if m.focus != focusDetail {
+		t.Fatalf("→ should focus the detail, focus=%v", m.focus)
+	}
+	m = send(t, m, key("esc"))
+	m = send(t, m, key("enter")) // the list's enter focuses the detail too
+	if m.focus != focusDetail {
+		t.Fatalf("enter should focus the detail, focus=%v", m.focus)
+	}
+
+	m = send(t, m, key("right")) // Restart
+	if m.actCursor != 1 {
+		t.Fatalf("→ should move along the action bar, cursor=%d", m.actCursor)
+	}
+	m = send(t, m, key("left"))
+	m = send(t, m, key("enter")) // Stop: the confirm
+	if m.mode != dPrompt || m.ch.flow != actStop {
+		t.Errorf("enter should run Stop, mode=%v flow=%q", m.mode, m.ch.flow)
+	}
+}
+
+func TestFocusedActionBarFillsTheSelectedButton(t *testing.T) {
+	_, m := sizedWith(t, 100, 30, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+
+	// The bar is drawn with the detail focused and without it. Only the focused
+	// one fills the selected button, so the two differ.
+	focused := m.actionBar(60, false, true).String()
+	blurred := m.actionBar(60, false, false).String()
+	if focused == blurred {
+		t.Errorf("the selected button is not filled when the detail has the focus")
+	}
+}
+
+func TestPromptShowsBreadcrumbAndEscGoesBackOneStep(t *testing.T) {
+	env, m := sizedWith(t, 100, 30, func(env *fake.Env) {
+		env.AddVM(fake.VM{Name: "alpha", State: "stopped", CPUs: 2, MemBytes: 4 << 30})
+	})
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	m = send(t, m, key("enter")) // focus alpha's actions
+	m = send(t, m, key("enter")) // Start: the profile step
+	if !strings.Contains(flat(m.View().Content), "alpha › Start › Profile") {
+		t.Fatalf("profile step should show its breadcrumb:\n%s", m.View().Content)
+	}
+
+	m = send(t, m, key("enter")) // profile: the display step
+	if m.ch.step != "Display" || !strings.Contains(flat(m.View().Content), "alpha › Start › Display") {
+		t.Fatalf("display step: step=%q\n%s", m.ch.step, m.View().Content)
+	}
+
+	m = send(t, m, key("esc")) // back to the profile step
+	if m.ch.step != "Profile" || !strings.Contains(flat(m.View().Content), "alpha › Start › Profile") {
+		t.Fatalf("esc from display should go back to profile, step=%q", m.ch.step)
+	}
+	if m.mode != dPrompt {
+		t.Errorf("still in the flow after one esc, mode=%v", m.mode)
+	}
+
+	m = send(t, m, key("esc")) // no step before it: the actions
+	if m.mode != dActions || m.focus != focusDetail {
+		t.Errorf("esc from the first step should show the actions, mode=%v focus=%v", m.mode, m.focus)
+	}
+	if env.VMs["alpha"].State != "stopped" {
+		t.Errorf("backing out must not change the VM")
+	}
+}
+
+func TestPhoneDetailStacksActionsAndEscPops(t *testing.T) {
+	_, m := sizedWith(t, 50, 40, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	if !strings.Contains(flat(m.View().Content), "Machines") {
+		t.Fatalf("the phone opens on the list")
+	}
+
+	m = send(t, m, key("enter")) // push alpha's detail
+	if m.focus != focusDetail || strings.Contains(m.View().Content, "Machines") {
+		t.Fatalf("enter should push the detail, focus=%v", m.focus)
+	}
+	stop := rowWith(t, m, "■ Stop")
+	restart := rowWith(t, m, "■ Restart")
+	if stop == restart {
+		t.Errorf("actions should be stacked one per row")
+	}
+
+	m = clickOn(t, m, target{kind: "action", index: 1}, "Restart")
+	if m.mode != dPrompt || m.ch.flow != actRestart || m.ch.step != "Profile" {
+		t.Fatalf("tapping Restart should start its profile step: mode=%v flow=%q step=%q", m.mode, m.ch.flow, m.ch.step)
+	}
+	m = send(t, m, key("esc")) // back to the actions
+	m = send(t, m, key("esc")) // back to the list
+	if m.focus != focusList || !strings.Contains(flat(m.View().Content), "Machines") {
+		t.Errorf("esc should pop back to the list, focus=%v", m.focus)
+	}
+}
+
+func TestKeybarHintsAreClickable(t *testing.T) {
+	_, m := sizedWith(t, 100, 30, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+
+	m = clickOn(t, m, target{kind: "key", key: "tab"}, "focus")
+	if m.focus != focusDetail {
+		t.Errorf("the tab hint should focus the detail, focus=%v", m.focus)
+	}
+}
+
+func TestToastShowsTheResultThenExpires(t *testing.T) {
+	env, m := sizedWith(t, 100, 30, twoVMs)
+	clock := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	m.now = func() time.Time { return clock }
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+
+	m = send(t, m, key("enter")) // alpha's actions
+	m = send(t, m, key("enter")) // Stop: the confirm
+	m = send(t, m, key("enter")) // Yes
+	if env.VMs["alpha"].State != "stopped" {
+		t.Fatalf("alpha should be stopped")
+	}
+	if !strings.Contains(flat(m.View().Content), "✓ alpha stopped") {
+		t.Fatalf("the result should show on the keybar:\n%s", m.View().Content)
+	}
+
+	clock = clock.Add(4 * time.Second)
+	m = send(t, m, tickMsg{})
+	if !strings.Contains(flat(m.View().Content), "✓ alpha stopped") {
+		t.Errorf("the toast should last until 5 s have passed")
+	}
+
+	clock = clock.Add(time.Second)
+	m = send(t, m, tickMsg{})
+	if strings.Contains(flat(m.View().Content), "✓ alpha") {
+		t.Errorf("the toast should be gone after 5 s:\n%s", m.View().Content)
+	}
+}
+
+func TestActivityKeepsTheNewestLinesWhenTheyOverflow(t *testing.T) {
+	env, m := sizedWith(t, 100, 26, func(env *fake.Env) {
+		env.AddVM(fake.VM{Name: "alpha", State: "stopped", CPUs: 2, MemBytes: 4 << 30})
+	})
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	_ = env
+	var notes []string
+	for i := 0; i < 30; i++ {
+		notes = append(notes, fmt.Sprintf("note %02d", i))
+	}
+	m.setNotes("alpha", notes...)
+
+	view := m.View().Content
+	if !strings.Contains(view, "earlier") {
+		t.Fatalf("overflowing notes should say how many are earlier:\n%s", view)
+	}
+	if !strings.Contains(view, "note 29") || strings.Contains(view, "note 00") {
+		t.Errorf("the newest note should show and the oldest should not:\n%s", view)
+	}
+}
+
+func TestRunningVMShowsHostGaugesAndDashWhileUnknown(t *testing.T) {
+	_, m := sizedWith(t, 100, 30, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)}) // no usage yet
+	view := m.View().Content
+	if !strings.Contains(view, "host CPU") || !strings.Contains(view, "—") {
+		t.Errorf("a running VM without usage should show the gauges with a dash:\n%s", view)
+	}
+	if strings.Contains(view, "12.5%") {
+		t.Errorf("no usage was read, yet the detail shows it")
+	}
+}
+
+// TestDetailRebuildsItsActionsWhenAPromptIsLeft is the R2 review's D1: a refresh
+// during a prompt changes the VM's state, and leaving the prompt shows the
+// actions of that state.
+func TestDetailRebuildsItsActionsWhenAPromptIsLeft(t *testing.T) {
+	env, m := sizedWith(t, 100, 26, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	m = send(t, m, key("enter")) // focus alpha
+	m = send(t, m, key("down"))  // Restart
+	m = send(t, m, key("down"))  // Suspend
+	m = send(t, m, key("enter")) // the suspend confirm
+	if m.mode != dPrompt || m.ch.flow != actSuspend {
+		t.Fatalf("expected the suspend confirm, mode=%v flow=%q", m.mode, m.ch.flow)
+	}
+
+	env.VMs["alpha"].State = "stopped" // the guest shut down meanwhile
+	m = send(t, m, tickMsg{})
+	if m.mode != dPrompt {
+		t.Fatalf("a refresh should not end the prompt, mode=%v", m.mode)
+	}
+
+	m = send(t, m, key("esc"))
+	if m.mode != dActions {
+		t.Fatalf("esc should leave the prompt, mode=%v", m.mode)
+	}
+	if strings.Join(m.actions, ",") != actStart {
+		t.Errorf("actions after esc = %v, want those of a stopped VM", m.actions)
+	}
+}
+
+// TestRemovedVMDuringAPromptReturnsToTheList covers a refresh that finds the VM
+// the prompt is for has gone.
+func TestRemovedVMDuringAPromptReturnsToTheList(t *testing.T) {
+	env, m := sizedWith(t, 50, 40, func(env *fake.Env) {
+		env.AddVM(fake.VM{Name: "alpha", State: "stopped", CPUs: 2, MemBytes: 4 << 30})
+	})
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	m = send(t, m, key("enter")) // push alpha
+	m = send(t, m, key("enter")) // Start: the profile prompt
+	if m.mode != dPrompt {
+		t.Fatalf("expected the profile prompt, mode=%v", m.mode)
+	}
+
+	delete(env.VMs, "alpha")
+	m = send(t, m, tickMsg{})
+	if m.focus != focusList || m.mode != dActions {
+		t.Fatalf("a removed VM should leave the flow for the list: focus=%v mode=%v", m.focus, m.mode)
+	}
+	if !strings.Contains(flat(m.View().Content), "alpha was removed.") {
+		t.Errorf("the list should say alpha was removed:\n%s", m.View().Content)
+	}
+}
+
+// TestListDoesNotTakeClicksDuringAPrompt: the list stays drawn beside a prompt
+// on a wide terminal, but a click on it changes nothing until the prompt ends.
+func TestListDoesNotTakeClicksDuringAPrompt(t *testing.T) {
+	_, m := sizedWith(t, 100, 30, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	m = send(t, m, key("enter")) // alpha's actions
+	m = send(t, m, key("down"))  // Restart
+	m = send(t, m, key("enter")) // the profile step of Restart
+	if m.mode != dPrompt {
+		t.Fatalf("expected a prompt, mode=%v", m.mode)
+	}
+
+	m = clickOn(t, m, target{kind: "vm", index: 1}, "beta")
+	if m.cur.Name != "alpha" || m.mode != dPrompt {
+		t.Errorf("a click on the list during a prompt should do nothing: cur=%q mode=%v", m.cur.Name, m.mode)
+	}
+}
+
+// longWarnings wrap to more lines than a 40x16 prompt has room for, so a prompt
+// that shows them must cut some.
+var longWarnings = []string{
+	"Tart cannot resume a suspended linux VM: snapshot restore is macOS-only.",
+	"Suspending still stops the VM cleanly, but the snapshot cannot be resumed.",
+	"The profile file was read before this VM was last started, so it may be out of date.",
+	"Another VM on this host is using most of its memory right now, so boots may be slow.",
+}
+
+// checkPromptShows fails unless the prompt draws its question and a click
+// target for each option. Options that the list has scrolled out of view have
+// no target, but the cursor's option always does.
+func checkPromptShows(t *testing.T, m Model, question string) {
+	t.Helper()
+	if m.mode != dPrompt {
+		t.Fatalf("expected a prompt, mode=%v", m.mode)
+	}
+	view := m.View().Content
+	if !strings.Contains(flat(view), question) {
+		t.Errorf("question %q is not drawn:\n%s", question, view)
+	}
+	plain := ansi.Strip(view)
+	scrolled := strings.Contains(plain, "↑ ") || strings.Contains(plain, "↓ ")
+	frame := m.render()
+	for i, o := range m.ch.opts {
+		if _, ok := frame.find(target{kind: "opt", index: i}); ok {
+			continue
+		}
+		if m.ch.yesNo() || i == m.ch.list.cursor || !scrolled {
+			t.Errorf("option %d (%s) has no click target:\n%s", i, o.label, view)
+		}
+	}
+}
+
+// TestShortScreensKeepEveryOptionAndTheQuestion covers the prompts at the
+// phone sizes, where a prompt's warnings used to push the options out of the pane.
+func TestShortScreensKeepEveryOptionAndTheQuestion(t *testing.T) {
+	stopped := func(env *fake.Env) {
+		env.AddVM(fake.VM{Name: "alpha", State: "stopped", CPUs: 2, MemBytes: 4 << 30})
+	}
+	running := func(env *fake.Env) {
+		env.AddVM(fake.VM{Name: "alpha", State: "running", CPUs: 2, MemBytes: 4 << 30})
+		env.HoldImage("alpha")
+	}
+	kinds := []struct {
+		name     string
+		prep     func(env *fake.Env)
+		open     func(t *testing.T, m Model) Model
+		question string
+	}{
+		{"profile", stopped, func(t *testing.T, m Model) Model {
+			m = send(t, m, key("enter"))    // open alpha
+			return send(t, m, key("enter")) // Start
+		}, "Resources for this boot"},
+		{"display", stopped, func(t *testing.T, m Model) Model {
+			m = send(t, m, key("enter"))    // open alpha
+			m = send(t, m, key("enter"))    // Start
+			return send(t, m, key("enter")) // the default profile
+		}, "Display is fixed until the next boot"},
+		{"yes/no with warnings", running, func(t *testing.T, m Model) Model {
+			m = send(t, m, key("enter")) // open alpha
+			m, _ = m.confirm(actStop, strings.Join(longWarnings, "\n")+"\nShut down alpha?", true, func(m Model) (Model, tea.Cmd) {
+				return m.toActions()
+			})
+			return m
+		}, "Shut down alpha?"},
+		{"budget confirm", func(env *fake.Env) {
+			env.CPUCount = 3 // two vCPU of three are over the budget
+			stopped(env)
+		}, func(t *testing.T, m Model) Model {
+			m = send(t, m, key("enter"))    // open alpha
+			m = send(t, m, key("enter"))    // Start
+			m = send(t, m, key("enter"))    // the default profile
+			return send(t, m, key("enter")) // headless: the budget check
+		}, "Start alpha anyway?"},
+		{"scrolled list", stopped, func(t *testing.T, m Model) Model {
+			m = send(t, m, key("enter")) // open alpha
+			var opts []option
+			for i := 0; i < 12; i++ {
+				opts = append(opts, option{label: fmt.Sprintf("choice %02d", i), value: fmt.Sprint(i)})
+			}
+			m.warns = longWarnings
+			m, _ = m.ask(prompt{
+				flow: actStart, step: "Profile", title: "Pick one", opts: opts,
+				list: listView{cursor: 11},
+				next: func(m Model, v string) (Model, tea.Cmd) { return m.toActions() },
+			})
+			return m
+		}, "Pick one"},
+	}
+	for _, sz := range [][2]int{{40, 16}, {50, 16}} {
+		for _, k := range kinds {
+			env, m := sizedWith(t, sz[0], sz[1], k.prep)
+			m = send(t, m, refreshed{vms: mustList(t, m)})
+			m = k.open(t, m)
+			name := fmt.Sprintf("%dx%d %s", sz[0], sz[1], k.name)
+			if m.mode != dPrompt {
+				t.Fatalf("%s: expected a prompt, mode=%v\n%s", name, m.mode, m.View().Content)
+			}
+			checkPromptShows(t, m, k.question)
+			if k.name == "yes/no with warnings" && !strings.Contains(flat(m.View().Content), "more lines") {
+				t.Errorf("%s: the warnings do not fit and should say how many lines are cut:\n%s", name, m.View().Content)
+			}
+			_ = env
+		}
+	}
+}
+
+// TestPhoneKeybarLeadsWithBackAndDropsTheMoveHints: the move hints are not taps,
+// so a phone leaves them out, and the back button comes first.
+func TestPhoneKeybarLeadsWithBackAndDropsTheMoveHints(t *testing.T) {
+	_, m := sizedWith(t, 40, 16, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	m = send(t, m, key("enter")) // open alpha
+	keys := frameLines(m)[15]
+	for _, want := range []string{"⏎ run", "r refresh", "q quit", "‹ back"} {
+		if !strings.Contains(keys, want) {
+			t.Errorf("actions keybar %q misses %q", keys, want)
+		}
+	}
+	if strings.Contains(keys, "move") {
+		t.Errorf("the phone keybar shows a move hint that is not a tap: %q", keys)
+	}
+	if strings.Index(keys, "‹ back") > strings.Index(keys, "⏎ run") {
+		t.Errorf("back should lead the phone keybar: %q", keys)
+	}
+
+	m = send(t, m, key("enter")) // Stop: the confirm
+	keys = frameLines(m)[15]
+	if !strings.Contains(keys, "‹ back") || !strings.Contains(keys, "⏎ choose") || strings.Contains(keys, "move") {
+		t.Errorf("prompt keybar = %q, want back and choose only", keys)
+	}
+	if strings.Index(keys, "‹ back") > strings.Index(keys, "⏎ choose") {
+		t.Errorf("back should lead the prompt keybar: %q", keys)
+	}
+	if _, ok := m.render().find(target{kind: "key", key: "esc"}); !ok {
+		t.Fatalf("the confirm prompt has no esc key target at 40x16")
+	}
+	m = clickOn(t, m, target{kind: "key", key: "esc"}, "back")
+	if m.mode != dActions {
+		t.Errorf("tapping back in the confirm should leave it, mode=%v", m.mode)
+	}
+}
+
+// TestKeybarKeepsTheBackTapWithALongErrorToast: the toast takes what the hints
+// leave, so a long error does not hide the back button.
+func TestKeybarKeepsTheBackTapWithALongErrorToast(t *testing.T) {
+	_, m := sizedWith(t, 40, 16, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	m = send(t, m, key("enter")) // open alpha
+	long := errors.New("tart run failed: " + strings.Repeat("the disk is locked by another process ", 3))
+	m = send(t, m, opDone{err: long, fresh: refreshed{vms: mustList(t, m)}, past: "started"})
+	if _, ok := m.render().find(target{kind: "key", key: "esc"}); !ok {
+		t.Errorf("actions with a long error toast have no back target")
+	}
+
+	m = send(t, m, key("enter")) // Stop: the confirm
+	if _, ok := m.render().find(target{kind: "key", key: "esc"}); !ok {
+		t.Errorf("a prompt with a long error toast has no back target")
+	}
+
+	// At 50 columns the hints leave room for the toast, cut with …
+	_, m = sizedWith(t, 50, 16, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	m = send(t, m, key("enter")) // open alpha
+	m = send(t, m, opDone{err: long, fresh: refreshed{vms: mustList(t, m)}, past: "started"})
+	if keys := frameLines(m)[15]; !strings.Contains(keys, "✗ tart run") || !strings.Contains(keys, "…") {
+		t.Errorf("the error toast should show, cut with …, on the keybar: %q", keys)
+	}
+}
+
+// TestBusyCtrlCHintIsNotATap: a stray tap on the busy keybar must not quit, but
+// ctrl+c still does.
+func TestBusyCtrlCHintIsNotATap(t *testing.T) {
+	_, m := sizedWith(t, 100, 30, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	m = send(t, m, key("enter")) // alpha
+	m, _ = m.busy("Stopping alpha...", "stopped", func(*manager.Manager) error { return nil })
+	if m.mode != dBusy {
+		t.Fatalf("expected the busy screen, mode=%v", m.mode)
+	}
+	keys := frameLines(m)[29]
+	if !strings.Contains(keys, "ctrl+c") || !strings.Contains(keys, "quit") {
+		t.Fatalf("busy keybar = %q, want the ctrl+c quit hint", keys)
+	}
+	if _, ok := m.render().find(target{kind: "key", key: "ctrl+c"}); ok {
+		t.Errorf("the ctrl+c hint is a click target while an operation runs")
+	}
+	w, _ := m.size()
+	for x := 0; x < w; x++ {
+		m = click(t, m, x, 29)
+	}
+	if m.mode != dBusy || m.op == nil {
+		t.Errorf("a tap on the keybar changed the busy screen: mode=%v", m.mode)
+	}
+
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	if cmd == nil {
+		t.Fatal("ctrl+c should still quit during an operation")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Errorf("ctrl+c did not quit")
+	}
+}
+
+// TestCursorStaysOnTheSameActionWhenTheSetChanges: a refresh that changes the
+// action set keeps the cursor on the same action when it still exists, and
+// otherwise goes to the first.
+func TestCursorStaysOnTheSameActionWhenTheSetChanges(t *testing.T) {
+	env, m := sizedWith(t, 100, 30, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	m = send(t, m, key("enter")) // alpha's actions: Stop, Restart, Suspend, Kill
+	m = send(t, m, key("right")) // Restart
+	env.VMs["alpha"].State = "suspended"
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	if strings.Join(m.actions, ",") != strings.Join([]string{actUnsuspend, actStop, actKill}, ",") {
+		t.Fatalf("actions after suspend = %v", m.actions)
+	}
+	if m.actCursor != 0 {
+		t.Errorf("Restart is gone: the cursor should be on index 0 (Unsuspend), got %d", m.actCursor)
+	}
+
+	m = send(t, m, key("right")) // Stop
+	env.VMs["alpha"].State = "running"
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	if m.actions[m.actCursor] != actStop {
+		t.Errorf("the cursor should stay on Stop, on %q", m.actions[m.actCursor])
+	}
+}
+
+// TestStopAndRestartReadTheStateWhenConfirmed: the VM can change state while the
+// confirm is up. The operation takes the state it has when it is launched.
+func TestStopAndRestartReadTheStateWhenConfirmed(t *testing.T) {
+	env, m := sizedWith(t, 100, 30, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+
+	m = send(t, m, key("enter")) // alpha
+	m = send(t, m, key("enter")) // Stop: the confirm
+	env.VMs["alpha"].State = "stopped"
+	m = send(t, m, tickMsg{})    // the VM stopped meanwhile
+	m = send(t, m, key("enter")) // Yes
+	if got := lastStop(env); got != "stop --timeout 5 alpha" {
+		t.Errorf("Stop ran as %q, want the stopped VM's timeout", got)
+	}
+
+	env.VMs["alpha"].State = "running"
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	m = send(t, m, key("down"))  // Restart
+	m = send(t, m, key("enter")) // Restart: the profile step
+	m = send(t, m, key("enter")) // the default profile
+	m = send(t, m, key("enter")) // headless: the confirm
+	if m.mode != dPrompt || m.ch.flow != actRestart || m.ch.step != "Confirm" {
+		t.Fatalf("expected the restart confirm, mode=%v flow=%q step=%q", m.mode, m.ch.flow, m.ch.step)
+	}
+	env.VMs["alpha"].State = "stopped"
+	m = send(t, m, tickMsg{})
+	m = send(t, m, key("enter")) // Yes
+	if got := lastStop(env); got != "stop --timeout 5 alpha" {
+		t.Errorf("Restart stopped the VM as %q, want the stopped VM's timeout", got)
+	}
+}
+
+// lastStop is the last stop call the fake tart got.
+func lastStop(env *fake.Env) string {
+	last := ""
+	for _, c := range env.Calls {
+		if strings.HasPrefix(c, "stop ") {
+			last = c
+		}
+	}
+	return last
+}
+
+// TestResizeKeepsAPromptAndItsBack: a prompt opened on a wide terminal stays
+// usable when the terminal becomes a phone and back.
+func TestResizeKeepsAPromptAndItsBack(t *testing.T) {
+	_, m := sizedWith(t, 100, 30, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+	m = send(t, m, key("down"))  // beta, which is stopped
+	m = send(t, m, key("enter")) // focus beta's actions
+	m = send(t, m, key("enter")) // Start: the profile step
+	if m.mode != dPrompt || m.ch.step != "Profile" {
+		t.Fatalf("expected the profile step, mode=%v step=%q", m.mode, m.ch.step)
+	}
+
+	m = send(t, m, tea.WindowSizeMsg{Width: 50, Height: 40})
+	checkPromptShows(t, m, "Resources for this boot")
+	if _, ok := m.render().find(target{kind: "key", key: "esc"}); !ok {
+		t.Errorf("at 50x40 the prompt has no back target")
+	}
+
+	m = send(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	checkPromptShows(t, m, "Resources for this boot")
+	if !strings.Contains(flat(m.View().Content), "Machines") {
+		t.Errorf("back at 100x30 the list should be drawn beside the prompt:\n%s", m.View().Content)
+	}
+
+	m = send(t, m, key("esc")) // out of the profile step
+	if m.mode != dActions || m.focus != focusDetail || m.cur.Name != "beta" {
+		t.Errorf("esc should show beta's actions: mode=%v focus=%v cur=%q", m.mode, m.focus, m.cur.Name)
+	}
+	if top := frameLines(m)[1]; !strings.Contains(top, "─ beta ") {
+		t.Errorf("detail title row = %q, want beta", top)
 	}
 }

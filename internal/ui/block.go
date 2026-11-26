@@ -132,9 +132,10 @@ func hstack(bs ...Block) Block {
 }
 
 // box frames inner in a rounded border of w x h, with the title in the top
-// border. The inner block is fitted to the space inside the border, and its
-// hits move one cell in on each axis.
-func box(title string, inner Block, w, h int, focused bool) Block {
+// border, and badge (already styled) at the top border's right end. The inner
+// block is fitted to the space inside the border, and its hits move one cell in
+// on each axis.
+func box(title, badge string, inner Block, w, h int, focused bool) Block {
 	edgeColor, titleColor := theme.Border, theme.Dim
 	if focused {
 		edgeColor, titleColor = theme.BorderFocus, theme.BorderFocus
@@ -142,15 +143,20 @@ func box(title string, inner Block, w, h int, focused bool) Block {
 	edge := func(s string) string { return paint(s, edgeColor, nil, false) }
 	iw := w - 2
 
-	t := ""
-	if title != "" {
-		t = " " + truncate(title, iw-4) + " "
+	bd := ""
+	if badge != "" {
+		bd = " " + badge + " "
 	}
-	fill := max(iw-1-ansi.StringWidth(t), 0)
+	bw := ansi.StringWidth(bd)
+	t := ""
+	if title != "" && iw-bw-4 >= 1 {
+		t = " " + truncate(title, iw-bw-4) + " "
+	}
+	fill := max(iw-2-ansi.StringWidth(t)-bw, 0)
 
 	body := fit(inner, iw, h-2)
 	out := Block{w: w, h: h}
-	out.lines = append(out.lines, edge("╭─")+paint(t, titleColor, nil, true)+edge(strings.Repeat("─", fill))+edge("╮"))
+	out.lines = append(out.lines, edge("╭─")+paint(t, titleColor, nil, true)+edge(strings.Repeat("─", fill))+bd+edge("─╮"))
 	for _, l := range body.lines {
 		out.lines = append(out.lines, edge("│")+l+edge("│"))
 	}

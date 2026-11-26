@@ -14,7 +14,8 @@ type Theme struct {
 	Running, Suspended, Stopped       color.Color
 	Unknown, Good, Warn, Caution      color.Color
 	Danger                            color.Color
-	SelBg, RowBg, Track, OnAccent     color.Color
+	SelBg, RowBg, BtnBg, Track        color.Color
+	OnAccent                          color.Color
 }
 
 // theme is the palette in use.
@@ -59,6 +60,7 @@ func defaultTheme() Theme {
 		Danger:      red,
 		SelBg:       surface1,
 		RowBg:       surface0,
+		BtnBg:       surface0,
 		Track:       surface1,
 		OnAccent:    base,
 	}
@@ -74,11 +76,6 @@ func paint(s string, fg, bg color.Color, bold bool) string {
 		st = st.Bold(true)
 	}
 	return st.Render(s)
-}
-
-// pill is a short label on a coloured background.
-func pill(text string, bg color.Color) string {
-	return lipgloss.NewStyle().Bold(true).Foreground(theme.OnAccent).Background(bg).Padding(0, 1).Render(text)
 }
 
 // stateColor colours a VM's state.
@@ -103,8 +100,6 @@ func actionColor(a string) color.Color {
 		return theme.Warn
 	case actStart, actUnsuspend:
 		return theme.Good
-	case actBack:
-		return theme.Muted
 	}
 	return theme.Text
 }

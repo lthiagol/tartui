@@ -14,6 +14,7 @@ import (
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"tartui/internal/config"
 	"tartui/internal/host"
@@ -206,12 +207,19 @@ func TestSmokeLifecycle(t *testing.T) {
 		t.Fatalf("resume: %v", err)
 	}
 
-	// Stop through the TUI: open the VM, pick Stop, confirm Yes.
+	// Stop through the TUI at phone size: open the VM, pick Stop, confirm Yes.
 	m := ui.New(mgr)
 	m = drive(t, m, m.Init()())
+	// The size goes in without running its command: the refresh timer it arms
+	// would keep the drain going for good.
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 50, Height: 40})
+	m = next.(ui.Model)
 	m = press(t, m, "enter") // open demo
-	if v := view(m); !strings.Contains(v, "demo") || !strings.Contains(v, "running") {
-		t.Fatalf("actions screen missing VM header:\n%s", view(m))
+	if !hasRow(view(m), "demo", "● running") {
+		t.Fatalf("the detail should show demo running:\n%s", view(m))
+	}
+	if !hasRow(view(m), "■ Stop") || hasRow(view(m), "■ Start") {
+		t.Fatalf("a running VM should offer Stop, not Start:\n%s", view(m))
 	}
 	m = press(t, m, "enter") // Stop
 	m = press(t, m, "enter") // Yes
@@ -219,9 +227,27 @@ func TestSmokeLifecycle(t *testing.T) {
 	if got := e.vmState(t, "demo"); got != "stopped" {
 		t.Fatalf("after TUI stop: %s\n%s", got, e.calls(t))
 	}
-	if v := view(m); !strings.Contains(v, "demo") || !strings.Contains(v, "stopped") {
-		t.Errorf("actions screen should show stopped:\n%s", view(m))
+	if !hasRow(view(m), "demo", "○ stopped") || !hasRow(view(m), "■ Start") || hasRow(view(m), "■ Stop") {
+		t.Errorf("after the stop demo should show stopped and offer Start:\n%s", view(m))
 	}
+}
+
+// hasRow reports whether a row of the frame holds every part. Colour codes are
+// taken out first, so the parts are matched as the user sees them.
+func hasRow(frame string, parts ...string) bool {
+	for _, l := range strings.Split(ansi.Strip(frame), "\n") {
+		ok := true
+		for _, p := range parts {
+			if !strings.Contains(l, p) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
 }
 
 // TestSmokeProfileApplies checks that a profile change reaches the fake's

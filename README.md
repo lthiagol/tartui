@@ -29,30 +29,44 @@ and `xlarge 6 8`.
 
 ## Using the picker
 
-- **Wide terminals (80+ columns):** a status sidebar on the left lists every VM
-  with its state, vCPU and memory, the running totals, and usage bars against
-  the host. The middle pane has the VM list, then the action menu and prompts.
-- **Phone terminals (under 80 columns, e.g. 50x40):** no sidebar. The totals
-  move into the header, and the VM list is one column of tap targets.
-- **Keys:** `↑`/`↓` move, `enter` opens or confirms, `esc` goes back or cancels,
-  `r` refreshes, `q` quits.
-- **Live:** the list reads the VMs again every 3 seconds while no operation
-  runs. A running VM's actions screen shows its size and, when known, what it
-  costs the host: `2 vCPU · 4.0 GiB · host 12.3% CPU, 2.1 GiB`. An operation
-  shows its last progress lines while it runs. While tartui checks something
-  before a prompt (the profile, the resume, the host budget) it shows
-  `Checking…`, and `esc` cancels the check. A note about the VM you opened is
-  shown on its actions screen; on the list, the last note is on the line above
-  the keys.
+- **Wide terminals (80+ columns):** the VM list is on the left, with each VM's
+  state, vCPUs and memory. The selected VM's card is on the right: its size,
+  last profile and display mode, its host CPU and memory while it runs, its
+  action buttons and its activity log. The header shows the running VMs'
+  vCPUs and memory against the host as gauges.
+- **Phone terminals (under 80 columns, e.g. 50x40):** one pane at a time. The
+  list comes first. A tap or enter opens a VM's card, with its actions stacked
+  one per row. A prompt is one more screen. `esc` goes back, and the keybar
+  leads with `‹ back`.
+- **Keys:** `↑`/`↓` (or `k`/`j`) move through the list, the actions and the
+  options. `←`/`→` (or `h`/`l`) move along the action bar and between yes and
+  no. `enter` opens the selected VM (wide: moves focus to its card), runs the
+  selected action or chooses an option. `tab` and `→` (wide) switch focus between
+  the list and the card. `esc` goes back
+  one step: out of a prompt step, then to the list. `r` refreshes now, `q`
+  quits from the list and the card (prompts: `esc` first), `ctrl+c` quits.
+- **Mouse:** click a VM row to select it (wide) or open it (phone), an action
+  to run it, an option to choose it, or a key in the keybar to press it. The
+  `ctrl+c quit` hint is not a tap while an operation runs. Your terminal must
+  pass mouse events through.
+- **Prompts:** a breadcrumb shows the step, for example `Ed › Start › Profile`,
+  then `Display`, then `Confirm`. `esc` goes back one step. On a short terminal
+  the options always show; if the warnings above the question do not fit, `… N
+  more lines` says how many are cut. Start and Restart ask for a profile, then
+  headless or window. The profile is preselected in this order: the one the VM
+  was last booted with, else the one matching its current vCPU and memory, else
+  `small`. Changing the size runs `tart set` before the boot and prints the
+  change.
+- **Live:** the VMs are read again every 3 seconds while no operation runs, and
+  the keybar says when they were last read. An operation shows its last progress
+  lines while it runs, then a result on the keybar for 5 seconds: `✓ Ed stopped`,
+  or `✗` with the error. The full text stays in the card's activity log. While
+  tartui checks something before a prompt (the profile, the resume, the host
+  budget) it shows `Checking…`, and `esc` cancels the check.
 - **Long lists** scroll with the cursor. `↑ N more` and `↓ N more` mark the rows
-  out of view, and those rows cannot be clicked. Prompt titles and notes wrap to
-  the width of the pane instead of being cut.
-- **Mouse:** every VM row, action, confirm answer and footer button can be
-  clicked. Your terminal must pass mouse events through.
-- **Start and Restart** ask for a profile, then headless or window. The profile
-  is preselected in this order: the one the VM was last booted with, else the
-  one matching its current vCPU and memory, else `small`. Changing the size
-  runs `tart set` before the boot and prints the change.
+  out of view, and those rows cannot be clicked. Prompt titles, the spec line and
+  notes wrap to the width of the pane. When the activity log is longer than its
+  space, the oldest lines are cut and `… N earlier` says how many.
 
 ## Try it without Tart
 

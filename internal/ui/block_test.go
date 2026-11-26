@@ -102,7 +102,7 @@ func TestBoxFramesAndShiftsInnerHits(t *testing.T) {
 	inner := textBlock([]string{"abcd"}, 4)
 	inner.hits = []hit{{0, 0, 4, 1, tA}}
 
-	b := box("t", inner, 6, 3, true)
+	b := box("t", "", inner, 6, 3, true)
 	if b.w != 6 || b.h != 3 {
 		t.Fatalf("box is %dx%d, want 6x3", b.w, b.h)
 	}
@@ -128,7 +128,7 @@ func TestBoxClipsHitsWiderThanTheInside(t *testing.T) {
 	inner := textBlock([]string{"abcdefghij"}, 10)
 	inner.hits = []hit{{0, 0, 10, 1, tA}}
 
-	b := box("", inner, 6, 3, false)
+	b := box("", "", inner, 6, 3, false)
 	if want := []hit{{1, 1, 5, 2, tA}}; !reflect.DeepEqual(b.hits, want) {
 		t.Errorf("hits = %+v, want %+v", b.hits, want)
 	}
@@ -138,7 +138,7 @@ func TestBoxClipsHitsWiderThanTheInside(t *testing.T) {
 }
 
 func TestBoxTitleIsInTheTopBorder(t *testing.T) {
-	b := box("Machines", blank(10, 1), 16, 3, false)
+	b := box("Machines", "", blank(10, 1), 16, 3, false)
 	top := b.lines[0]
 	if lipgloss.Width(top) != 16 {
 		t.Errorf("top border is %d cells, want 16: %q", lipgloss.Width(top), top)

@@ -4,63 +4,72 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// handleKey routes a key to the handler of the current screen.
+// handleKey routes a key to the list or the detail, by focus and mode.
+// Ctrl+C quits from anywhere.
 func (m Model) handleKey(k string) (Model, tea.Cmd) {
 	if k == "ctrl+c" {
 		return m, tea.Quit
 	}
-	switch m.screen {
-	case scrList:
+	if m.focus == focusList {
 		return m.keyList(k)
-	case scrActions:
-		return m.keyActions(k)
-	case scrChoose:
-		return m.keyChoose(k)
-	case scrBusy:
+	}
+	switch m.mode {
+	case dPrompt:
+		return m.keyPrompt(k)
+	case dBusy:
 		return m.keyBusy(k)
 	}
-	return m, nil
+	return m.keyActions(k)
 }
 
-// press handles a click on a target. A click on a row moves that list's cursor
-// to the row and then presses enter, as the keyboard would. A click on a key
-// presses that key.
+// press handles a click on a target. A click on a VM row selects it on a wide
+// terminal and opens it on a phone. A click on an action runs it, and a click on
+// an option chooses it, as enter would. A click on a key presses that key.
 func (m Model) press(t target) (Model, tea.Cmd) {
 	switch t.kind {
 	case "vm":
-		m.vmList.cursor = t.index
+		// The list does not take clicks while a prompt or an operation is up.
+		if m.mode != dActions || t.index >= len(m.vms) {
+			return m, nil
+		}
+		m.selectVM(t.index)
+		if !m.wide() {
+			return m.handleKey("enter")
+		}
+		return m, nil
 	case "action":
-		m.actList.cursor = t.index
+		m.actCursor = t.index
+		m.focus = focusDetail
+		return m.handleKey("enter")
 	case "opt":
 		m.ch.list.cursor = t.index
-	default:
-		return m.handleKey(t.key)
+		return m.handleKey("enter")
 	}
-	return m.handleKey("enter")
+	return m.handleKey(t.key)
 }
 
+// keyList is the VM list's keys. On a wide terminal the detail follows the
+// cursor; enter, tab or → moves focus to the detail. On a phone enter opens it.
 func (m Model) keyList(k string) (Model, tea.Cmd) {
 	switch k {
 	case "up", "k":
 		if m.vmList.cursor > 0 {
-			m.vmList.cursor--
-			return m, nil
+			m.selectVM(m.vmList.cursor - 1)
 		}
 	case "down", "j":
 		if m.vmList.cursor < len(m.vms)-1 {
-			m.vmList.cursor++
-			return m, nil
+			m.selectVM(m.vmList.cursor + 1)
 		}
 	case "enter":
 		if len(m.vms) == 0 {
 			return m, nil
 		}
-		m.cur = m.vms[m.vmList.cursor]
-		m.setNotes(m.cur.Name)
-		m.actList = listView{}
-		m.actions = actionsFor(m.cur.State)
-		m.screen = scrActions
+		m.focus = focusDetail
 		return m.refreshNow()
+	case "tab", "right":
+		if m.wide() && len(m.vms) > 0 {
+			m.focus = focusDetail
+		}
 	case "r":
 		return m.refreshNow()
 	case "q":
@@ -69,32 +78,40 @@ func (m Model) keyList(k string) (Model, tea.Cmd) {
 	return m, nil
 }
 
+// keyActions is the action bar's keys. ←/→ and ↑/↓ move along it, enter runs
+// the selected action, esc goes back to the list, and tab moves to the list on
+// a wide terminal.
 func (m Model) keyActions(k string) (Model, tea.Cmd) {
 	switch k {
-	case "up", "k":
-		if m.actList.cursor > 0 {
-			m.actList.cursor--
-		}
-	case "down", "j":
-		if m.actList.cursor < len(m.actions)-1 {
-			m.actList.cursor++
-		}
+	case "up", "k", "left", "h":
+		m.actCursor = max(m.actCursor-1, 0)
+	case "down", "j", "right", "l":
+		m.actCursor = min(m.actCursor+1, len(m.actions)-1)
 	case "esc":
-		m.screen = scrList
+		m.focus = focusList
 		m.setNotes(m.cur.Name)
 		return m.refreshNow()
+	case "tab":
+		if m.wide() {
+			m.focus = focusList
+		}
+	case "enter":
+		if m.cur.Name == "" || len(m.actions) == 0 {
+			return m, nil
+		}
+		m.setNotes(m.cur.Name)
+		return m.act(m.actions[m.actCursor])
 	case "r":
 		return m.refreshNow()
 	case "q":
 		return m, tea.Quit
-	case "enter":
-		m.setNotes(m.cur.Name)
-		return m.act(m.actions[m.actList.cursor])
 	}
 	return m, nil
 }
 
-func (m Model) keyChoose(k string) (Model, tea.Cmd) {
+// keyPrompt is a prompt's keys. Esc goes back one step; q and r wait until the
+// prompt is answered or left.
+func (m Model) keyPrompt(k string) (Model, tea.Cmd) {
 	n := len(m.ch.opts)
 	switch k {
 	case "up", "k", "left", "h":
@@ -106,9 +123,7 @@ func (m Model) keyChoose(k string) (Model, tea.Cmd) {
 			m.ch.list.cursor++
 		}
 	case "esc":
-		m.warns = nil
-		m.screen = m.ch.back
-		return m, nil
+		return m.back()
 	case "enter":
 		return m.ch.next(m, m.ch.opts[m.ch.list.cursor].value)
 	}

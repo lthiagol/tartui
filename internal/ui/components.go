@@ -7,8 +7,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-
-	"tartui/internal/manager"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // listView is a list's cursor and scroll offset. The Model keeps one per list,
@@ -126,15 +125,6 @@ func paneLines(s string, w int, style func(string) string) []string {
 	return out
 }
 
-// indent puts one column of space before each line.
-func indent(lines []string) []string {
-	out := make([]string, len(lines))
-	for i, l := range lines {
-		out[i] = " " + l
-	}
-	return out
-}
-
 // stateDotBg is the state's marker, drawn on a background so it can sit on a highlight.
 func stateDotBg(state string, bg color.Color) string {
 	glyph := "?"
@@ -148,8 +138,6 @@ func stateDotBg(state string, bg color.Color) string {
 	}
 	return paint(glyph, stateColor(state), bg, false)
 }
-
-func stateDot(state string) string { return stateDotBg(state, nil) }
 
 // fillRow joins already-styled parts and pads the line to width, on bg.
 func fillRow(parts []string, width int, bg color.Color) string {
@@ -170,8 +158,7 @@ func rowBtn(width int, selected bool, parts func(bg color.Color) []string) strin
 		bg = theme.SelBg
 		mark = "▌"
 	}
-	segs := []string{paint(mark, theme.Focus, bg, false), paint(" ", theme.Text, bg, false)}
-	return fillRow(append(segs, parts(bg)...), width, bg)
+	return fillRow(append([]string{paint(mark, theme.Focus, bg, false)}, parts(bg)...), width, bg)
 }
 
 // pillBtn is a wide confirm button.
@@ -182,31 +169,29 @@ func pillBtn(label string, selected bool) string {
 	return paint("   "+label+"   ", theme.Sub, theme.RowBg, false)
 }
 
-// bar draws used against capacity, with the values after it. Over capacity
-// turns red. With an unknown capacity (0) there is no graph, only the values.
-func bar(label string, used, capacity float64, usedText, capText string) string {
-	const cells = 8
-	lab := paint(fmt.Sprintf("%-7s", label), theme.Dim, nil, false)
-	if capacity <= 0 {
-		return lab + paint(usedText+"/"+capText, theme.Text, nil, false)
-	}
-	ratio := used / capacity
-	filled := int(math.Round(math.Min(ratio, 1) * cells))
+// gauge is cells of ▰ for used out of total, then ▱ for the rest. It turns
+// yellow above 75 % and red above 100 %. A total of 0 is unknown: no fill.
+func gauge(used, total float64, cells int) string {
+	filled := 0
 	col := theme.Focus
-	switch {
-	case ratio > 1:
-		col = theme.Danger
-	case ratio > 0.75:
-		col = theme.Caution
+	if total > 0 {
+		ratio := used / total
+		filled = int(math.Round(math.Min(ratio, 1) * float64(cells)))
+		switch {
+		case ratio > 1:
+			col = theme.Danger
+		case ratio > 0.75:
+			col = theme.Caution
+		}
 	}
-	graph := paint(strings.Repeat("█", filled), col, nil, false) +
-		paint(strings.Repeat("░", cells-filled), theme.Track, nil, false)
-	return lab + graph + " " + paint(usedText+"/"+capText, theme.Text, nil, false)
+	return paint(strings.Repeat("▰", filled), col, nil, false) +
+		paint(strings.Repeat("▱", cells-filled), theme.Track, nil, false)
 }
 
 // gibf is a byte count in GiB.
 func gibf(b uint64) float64 { return float64(b) / (1 << 30) }
 
+// gibText is a byte count in GiB with one decimal below 10: "4.0G", "10G".
 func gibText(b uint64) string {
 	g := gibf(b)
 	if g < 10 {
@@ -215,226 +200,306 @@ func gibText(b uint64) string {
 	return fmt.Sprintf("%.0fG", g)
 }
 
-// statusPane is the wide layout's sidebar: every VM's size, then the totals of
-// the running ones against the host.
-func (m Model) statusPane(w, h int) Block {
-	var b []string
-	b = append(b, paint("  "+fmt.Sprintf("%-10s %3s %7s", "VM", "CPU", "MEM"), theme.Muted, nil, false))
-	for _, v := range m.vms {
-		cpu, memText := "-", "-"
-		if v.CPUs > 0 {
-			cpu = fmt.Sprint(v.CPUs)
-			memText = manager.FormatBytes(v.MemBytes)
-		}
-		b = append(b, stateDot(v.State)+" "+
-			paint(fmt.Sprintf("%-10s", truncate(v.Name, 10)), theme.Text, nil, false)+" "+
-			paint(fmt.Sprintf("%3s", cpu), theme.Sub, nil, false)+" "+
-			paint(fmt.Sprintf("%7s", memText), theme.Sub, nil, false))
+// gibShort is a byte count in GiB without a unit: "4", "2.5".
+func gibShort(b uint64) string {
+	g := gibf(b)
+	if g == math.Trunc(g) {
+		return fmt.Sprintf("%.0f", g)
 	}
-	if len(m.vms) == 0 {
-		b = append(b, paint("none", theme.Muted, nil, false))
-	}
-	running, cpus, mem := m.totals()
-	memCap := "unknown"
-	if m.hostMem > 0 {
-		memCap = gibText(m.hostMem)
-	}
-	b = append(b, "",
-		stateDot("running")+paint(" running  ", theme.Muted, nil, false)+stateDot("suspended")+paint(" suspended", theme.Muted, nil, false),
-		stateDot("stopped")+paint(" stopped", theme.Muted, nil, false),
-		"",
-		paint("Running VMs", theme.Focus, nil, true),
-		paint(fmt.Sprintf("%d of %d", running, len(m.vms)), theme.Text, nil, false),
-		"",
-		bar("vCPU", float64(cpus), float64(m.hostCPUs),
-			fmt.Sprint(cpus), manager.CPUTotal(m.hostCPUs)),
-		bar("memory", gibf(mem), gibf(m.hostMem),
-			gibText(mem), memCap),
-	)
-	return box("Status", textBlock(indent(b), w-2), w, h, false)
+	return fmt.Sprintf("%.1f", g)
 }
 
-// resourceLine is the current VM's size and, when it runs and its host usage is
-// known, what it costs the host: "2 vCPU · 4.0 GiB · host 12.3% CPU, 2.1 GiB".
-// It is empty when neither is known.
-func (m Model) resourceLine() string {
-	var parts []string
-	if m.cur.CPUs > 0 && m.cur.MemBytes > 0 {
-		parts = append(parts, fmt.Sprintf("%d vCPU · %.1f GiB", m.cur.CPUs, gibf(m.cur.MemBytes)))
-	}
-	if u, ok := m.usage[m.cur.Name]; ok && m.cur.State == "running" {
-		parts = append(parts, fmt.Sprintf("host %.1f%% CPU, %.1f GiB", u.cpu, gibf(u.rss)))
-	}
-	return strings.Join(parts, " · ")
+// errBlock is the list error, wrapped to the pane.
+func errBlock(err error, iw int) Block {
+	return textBlock(paneLines("tart list failed: "+err.Error(), iw-2, styled(theme.Danger, false)), iw)
 }
 
-// footBtn is a footer button: the text shown and the key it presses.
-type footBtn struct{ text, key string }
-
-// footerButtons are the screen's footer buttons.
-func (m Model) footerButtons() []footBtn {
-	switch m.screen {
-	case scrList:
-		return []footBtn{{"r refresh", "r"}, {"q quit", "q"}}
-	case scrActions:
-		return []footBtn{{"esc back", "esc"}, {"q quit", "q"}}
-	case scrChoose:
-		return []footBtn{{"esc cancel", "esc"}}
-	case scrBusy:
-		if m.op == nil {
-			return []footBtn{{"esc cancel", "esc"}}
-		}
-	}
-	return []footBtn{{"ctrl+c quit", "ctrl+c"}}
-}
-
-// footerBar is the keybar: one clickable button per footer key, on one row.
-func (m Model) footerBar(w int) Block {
-	parts := []Block{blank(1, 1)}
-	for i, b := range m.footerButtons() {
-		if i > 0 {
-			parts = append(parts, blank(1, 1))
-		}
-		s := lipgloss.NewStyle().Foreground(theme.Sub).Background(theme.RowBg).Padding(0, 1).Render(b.text)
-		parts = append(parts, hitBlock(s, target{kind: "key", key: b.key}))
-	}
-	return fit(hstack(parts...), w, 1)
-}
-
-// mainPane is the VM list, the action menu, a prompt or the spinner, in a
-// bordered pane of w x h. Its list scrolls in the space the text above and
-// below it leaves. A list error shows on every screen.
-func (m *Model) mainPane(w, h int) Block {
-	iw := w - 2  // inside the border
-	tw := iw - 1 // text width, after one column of padding
-	text := func(lines ...string) Block { return textBlock(lines, iw) }
-
-	title := "Virtual machines"
-	var head, tail []Block
-	var list func(avail int) Block
-
+// listPane is the VM list in a bordered pane of w x h. The list scrolls in the
+// space the error above it leaves.
+func (m *Model) listPane(w, h int) Block {
+	iw := w - 2 // inside the border
+	tw := iw - 1
+	var head []Block
 	if m.listErr != nil {
-		head = append(head, textBlock(paneLines("tart list failed: "+m.listErr.Error(), tw, styled(theme.Danger, false)), iw))
-		head = append(head, text(""))
+		head = append(head, errBlock(m.listErr, iw), textBlock([]string{""}, iw))
 	}
+	if len(m.vms) == 0 && m.listErr == nil {
+		head = append(head, textBlock([]string{" " + paint("No local Tart virtual machines.", theme.Muted, nil, false)}, iw))
+	}
+	avail := max(h-2-blocksHeight(head), 1)
+	list := listBlock(&m.vmList, len(m.vms), avail, iw, "vm", func(i int) string {
+		return m.vmRow(i, tw-1)
+	})
+	badge := paint(fmt.Sprint(len(m.vms)), theme.Sub, nil, false)
+	return box("Machines", badge, vstack(append(head, list)...), w, h, m.focus == focusList)
+}
 
-	switch m.screen {
-	case scrList:
-		if len(m.vms) == 0 && m.listErr == nil {
-			head = append(head, text(" "+paint("No local Tart virtual machines.", theme.Muted, nil, false)))
+// vmRow is one row of the VM list, w cells wide: the state, the name, the vCPUs
+// and the memory.
+func (m *Model) vmRow(i, w int) string {
+	v := m.vms[i]
+	cpu, mem := "-", "-"
+	if v.CPUs > 0 && v.MemBytes > 0 {
+		cpu, mem = fmt.Sprintf("%dc", v.CPUs), gibText(v.MemBytes)
+	}
+	sel := i == m.vmList.cursor
+	nameW := max(w-13, 1)
+	return rowBtn(w, sel, func(bg color.Color) []string {
+		nameStyle := theme.Sub
+		if sel {
+			nameStyle = theme.Text
 		}
-		list = func(avail int) Block {
-			return listBlock(&m.vmList, len(m.vms), avail, iw, "vm", func(i int) string {
-				v := m.vms[i]
-				cpu, mem := "-", "-"
-				if v.CPUs > 0 {
-					cpu = fmt.Sprintf("%d vCPU", v.CPUs)
-					mem = manager.FormatBytes(v.MemBytes)
-				}
-				sel := i == m.vmList.cursor
-				return rowBtn(tw-1, sel, func(bg color.Color) []string {
-					nameStyle := theme.Sub
-					if sel {
-						nameStyle = theme.Text
-					}
-					return []string{
-						stateDotBg(v.State, bg), paint(" ", theme.Text, bg, false),
-						paint(fmt.Sprintf("%-12s", truncate(v.Name, 12)), nameStyle, bg, sel),
-						paint(fmt.Sprintf("%-8s", cpu), theme.Dim, bg, false),
-						paint(mem, theme.Dim, bg, false),
-					}
-				})
-			})
+		return []string{
+			stateDotBg(v.State, bg), paint(" ", theme.Text, bg, false),
+			paint(fmt.Sprintf("%-*s", nameW, truncate(v.Name, nameW)), nameStyle, bg, sel),
+			paint(fmt.Sprintf(" %3s %5s", cpu, mem), theme.Dim, bg, false),
 		}
+	})
+}
 
-	case scrActions:
-		title = m.cur.Name
-		head = append(head, text(" "+pill(m.cur.State, stateColor(m.cur.State))))
-		if res := m.resourceLine(); res != "" {
-			head = append(head, textBlock(paneLines(res, tw, styled(theme.Dim, false)), iw))
-		}
-		head = append(head, text(""))
-		list = func(avail int) Block {
-			return listBlock(&m.actList, len(m.actions), avail, iw, "action", func(i int) string {
-				a := m.actions[i]
-				sel := i == m.actList.cursor
-				return rowBtn(tw-1, sel, func(bg color.Color) []string {
-					return []string{paint(a, actionColor(a), bg, sel)}
-				})
-			})
-		}
-		tail = m.noteBlocks(iw, tw)
+// detailPane is the selected VM's card in a bordered pane of w x h: its spec,
+// its host usage and action bar, then its activity. A prompt or a busy line
+// replaces the body.
+func (m *Model) detailPane(w, h int) Block {
+	iw := w - 2
+	tw := iw - 2 // text, one column in and one column short of the right border
+	focused := m.focus == focusDetail
+	var head []Block
+	if m.listErr != nil {
+		head = append(head, errBlock(m.listErr, iw), textBlock([]string{""}, iw))
+	}
+	if m.cur.Name == "" {
+		head = append(head, textBlock([]string{" " + paint("No VM selected.", theme.Muted, nil, false)}, iw))
+		return box("", "", vstack(head...), w, h, focused)
+	}
+	badge := stateDotBg(m.cur.State, nil) + paint(" "+m.cur.State, stateColor(m.cur.State), nil, true)
 
-	case scrChoose:
-		title = m.cur.Name
-		for _, wn := range m.warns {
-			head = append(head, textBlock(paneLines(wn, tw, styled(theme.Warn, false)), iw))
-		}
-		lines := strings.Split(m.ch.title, "\n")
-		for i, l := range lines {
-			if i == len(lines)-1 {
-				head = append(head, text(paneLines(l, tw, styled(theme.Text, true))...), text(""))
-			} else {
-				head = append(head, text(paneLines(l, tw, styled(theme.Warn, false))...))
+	switch m.mode {
+	case dPrompt:
+		return box(m.cur.Name, badge, vstack(append(head, m.promptBody(iw, tw, h-2-blocksHeight(head))...)...), w, h, focused)
+
+	case dBusy:
+		for i, l := range wrap(m.busyTitle, tw-2) {
+			lead := "   "
+			if i == 0 {
+				lead = " " + paint(m.spin.View(), theme.Brand, nil, false) + " "
 			}
+			head = append(head, textBlock([]string{lead + paint(l, theme.Text, nil, true)}, iw))
 		}
-		if m.ch.yesNo() {
-			yesBtn := pillBtn(m.ch.opts[0].label, m.ch.list.cursor == 0)
-			noBtn := pillBtn(m.ch.opts[1].label, m.ch.list.cursor == 1)
-			// The buttons start one column in, after the padding.
-			head = append(head, hstack(blank(1, 1),
-				hitBlock(yesBtn, target{kind: "opt", index: 0}),
-				blank(2, 1),
-				hitBlock(noBtn, target{kind: "opt", index: 1})))
-		} else {
-			list = func(avail int) Block {
-				return listBlock(&m.ch.list, len(m.ch.opts), avail, iw, "opt", func(i int) string {
-					o := m.ch.opts[i]
-					sel := i == m.ch.list.cursor
-					return rowBtn(tw-1, sel, func(bg color.Color) []string {
-						return []string{paint(o.label, theme.Text, bg, sel)}
-					})
-				})
-			}
-		}
-		tail = m.noteBlocks(iw, tw)
-
-	case scrBusy:
-		title = m.cur.Name
-		head = append(head, text(" "+paint(m.spin.View(), theme.Brand, nil, false)+" "+paint(m.busyTitle, theme.Text, nil, true)))
 		// The last few progress lines, dimmed, under the spinner.
 		for _, l := range m.live[max(len(m.live)-3, 0):] {
 			head = append(head, textBlock(paneLines(l, tw, styled(theme.Dim, false)), iw))
 		}
+		return box(m.cur.Name, badge, vstack(head...), w, h, focused)
 	}
 
-	avail := max(h-2-blocksHeight(head)-blocksHeight(tail), 1)
-	parts := head
-	if list != nil {
-		parts = append(parts, list(avail))
+	head = append(head, textBlock(paneLines(m.specLine(), tw, styled(theme.Dim, false)), iw))
+	head = append(head, m.usageBlocks(iw)...)
+	head = append(head, textBlock([]string{""}, iw))
+	parts := append(head, m.actionBar(iw, !m.wide(), focused))
+	if rest := h - 2 - blocksHeight(parts); rest >= 2 {
+		parts = append(parts, textBlock([]string{""}, iw))
+		parts = append(parts, m.activity(iw, rest-1)...)
 	}
-	parts = append(parts, tail...)
-	return box(title, vstack(parts...), w, h, true)
+	return box(m.cur.Name, badge, vstack(parts...), w, h, focused)
 }
 
-// noteBlocks draws the current VM's notes, each after a blank line, newest last.
-func (m Model) noteBlocks(iw, tw int) []Block {
-	if m.notesVM != m.cur.Name {
+// promptBody is a prompt's breadcrumb, warnings, question and options, in room
+// lines. The options come first: all of them, or as many as the list fits with
+// its cursor among them. The breadcrumb and the question always show. The
+// warnings take what is left, and when some are cut, one "… N more lines" line
+// stands in for them.
+func (m Model) promptBody(iw, tw, room int) []Block {
+	var crumb, warn, question []string
+	crumb = append(paneLines(m.cur.Name+" › "+m.ch.flow+" › "+m.ch.step, tw, styled(theme.Sub, false)), "")
+	for _, wn := range m.warns {
+		warn = append(warn, paneLines(wn, tw, styled(theme.Warn, false))...)
+	}
+	// The title's last line is the question; the lines before it are warnings.
+	lines := strings.Split(m.ch.title, "\n")
+	for i, l := range lines {
+		if i == len(lines)-1 {
+			question = append(paneLines(l, tw, styled(theme.Text, true)), "")
+		} else {
+			warn = append(warn, paneLines(l, tw, styled(theme.Warn, false))...)
+		}
+	}
+
+	rest := room - len(crumb) - len(question)
+	optH := 1 // yes and no share one line of pill buttons
+	if !m.ch.yesNo() {
+		optH = min(len(m.ch.opts), max(rest, 1))
+	}
+	warnRoom := rest - optH
+	if len(warn) > warnRoom {
+		if warnRoom < 1 && optH > 1 {
+			// The marker needs a line, and the options give one up.
+			optH--
+			warnRoom = rest - optH
+		}
+		if warnRoom >= 1 {
+			keep := warnRoom - 1
+			cut := len(warn) - keep
+			warn = append(warn[:keep:keep], " "+paint(fmt.Sprintf("… %d more lines", cut), theme.Faint, nil, false))
+		} else {
+			warn = nil
+		}
+	}
+
+	var out []Block
+	for _, l := range append(append(crumb, warn...), question...) {
+		out = append(out, textBlock([]string{l}, iw))
+	}
+	var body Block
+	if m.ch.yesNo() {
+		body = hstack(blank(1, 1),
+			hitBlock(pillBtn(m.ch.opts[0].label, m.ch.list.cursor == 0), target{kind: "opt", index: 0}),
+			blank(2, 1),
+			hitBlock(pillBtn(m.ch.opts[1].label, m.ch.list.cursor == 1), target{kind: "opt", index: 1}))
+	} else {
+		body = listBlock(&m.ch.list, len(m.ch.opts), optH, iw, "opt", func(i int) string {
+			return m.optRow(i, tw)
+		})
+	}
+	return append(out, body)
+}
+
+// optRow is one option of a prompt's list: its label, and its tag dimmed after it.
+func (m *Model) optRow(i, w int) string {
+	o := m.ch.opts[i]
+	sel := i == m.ch.list.cursor
+	return rowBtn(w, sel, func(bg color.Color) []string {
+		parts := []string{paint(" "+o.label, theme.Text, bg, sel)}
+		if o.tag != "" {
+			parts = append(parts, paint(" "+o.tag, theme.Dim, bg, false))
+		}
+		return parts
+	})
+}
+
+// specLine is the VM's size, last profile and display mode, when known:
+// "2 vCPU · 4.0 GiB · profile small · headless".
+func (m Model) specLine() string {
+	var parts []string
+	if m.cur.CPUs > 0 && m.cur.MemBytes > 0 {
+		parts = append(parts, fmt.Sprintf("%d vCPU · %.1f GiB", m.cur.CPUs, gibf(m.cur.MemBytes)))
+	}
+	s := m.settings[m.cur.Name]
+	if s.profile != "" {
+		parts = append(parts, "profile "+s.profile)
+	}
+	if s.mode != "" {
+		parts = append(parts, s.mode)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// usageBlocks are a running VM's host CPU and memory gauges, each as a share of
+// the VM's own size. Nothing is drawn for a VM that is not running. While the
+// usage is unknown the values read "—" and the gauges are empty.
+func (m Model) usageBlocks(iw int) []Block {
+	if m.cur.State != "running" {
 		return nil
 	}
-	var out []Block
-	for _, n := range m.notes {
-		out = append(out, textBlock(append([]string{""}, paneLines("• "+n, tw, styled(theme.Warn, false))...), iw))
+	u, ok := m.usage[m.cur.Name]
+	cpuVal, rssVal := "—", "—"
+	var cpuUsed, cpuTotal, rssUsed, rssTotal float64
+	if ok {
+		cpuVal = fmt.Sprintf("%.1f%%", u.cpu)
+		rssVal = fmt.Sprintf("%.1f GiB", gibf(u.rss))
+		cpuUsed = u.cpu
+		rssUsed = gibf(u.rss)
+		if m.cur.CPUs > 0 {
+			cpuTotal = 100 * float64(m.cur.CPUs)
+		}
+		rssTotal = gibf(m.cur.MemBytes)
 	}
-	return out
+	cpuLine := " " + paint(fmt.Sprintf("%-9s", "host CPU"), theme.Dim, nil, false) +
+		gauge(cpuUsed, cpuTotal, 12) + "  " + paint(cpuVal, theme.Text, nil, false)
+	rssLine := " " + paint(fmt.Sprintf("%-9s", "host RSS"), theme.Dim, nil, false) +
+		gauge(rssUsed, rssTotal, 12) + "  " + paint(rssVal, theme.Text, nil, false)
+	return []Block{textBlock([]string{cpuLine, rssLine}, iw)}
 }
 
-// statusBar is the list screen's line above the keybar: the last note, cut to
-// the width.
-func (m Model) statusBar(w int) Block {
-	if len(m.notes) == 0 {
-		return blank(w, 1)
+// actionBar is the action buttons. Wide, they sit in rows that wrap when the
+// detail is narrow. On a phone each is a full-width row. The selected button is
+// filled when the detail has the focus.
+func (m Model) actionBar(w int, stacked, focused bool) Block {
+	button := func(i int) (fg, bg color.Color, bold bool) {
+		a := m.actions[i]
+		if focused && i == m.actCursor {
+			return theme.OnAccent, actionColor(a), true
+		}
+		return actionColor(a), theme.BtnBg, false
 	}
-	line := truncate("• "+m.notes[len(m.notes)-1], w-2)
-	return textBlock([]string{" " + paint(line, theme.Warn, nil, false)}, w)
+	if stacked {
+		var rows []Block
+		for i, a := range m.actions {
+			fg, bg, bold := button(i)
+			b := textBlock([]string{fillRow([]string{paint(" ■ "+a, fg, bg, bold)}, w, bg)}, w)
+			b.hits = []hit{{0, 0, w, 1, target{kind: "action", index: i}}}
+			rows = append(rows, b)
+		}
+		return vstack(rows...)
+	}
+	var rows []Block
+	var row []Block
+	used := 0
+	flush := func() {
+		if len(row) > 0 {
+			rows = append(rows, hstack(row...))
+		}
+		row, used = nil, 0
+	}
+	for i, a := range m.actions {
+		fg, bg, bold := button(i)
+		b := hitBlock(paint(" ■ "+a+" ", fg, bg, bold), target{kind: "action", index: i})
+		if len(row) > 0 && used+2+b.w > w-1 {
+			flush()
+		}
+		if len(row) == 0 {
+			row = append(row, blank(1, 1))
+			used = 1
+		} else {
+			row = append(row, blank(2, 1))
+			used += 2
+		}
+		row = append(row, b)
+		used += b.w
+	}
+	flush()
+	return vstack(rows...)
+}
+
+// activity is the activity section in h lines: a rule, then the VM's notes,
+// wrapped, newest last. When they do not fit, the oldest go and "… N earlier"
+// says how many lines were cut.
+func (m Model) activity(iw, h int) []Block {
+	if h < 1 {
+		return nil
+	}
+	rule := " ─ activity "
+	fill := max(iw-ansi.StringWidth(rule)-1, 0) // one column of margin at the right
+	out := []Block{textBlock([]string{
+		paint(rule, theme.Faint, nil, false) + paint(strings.Repeat("─", fill), theme.Border, nil, false),
+	}, iw)}
+	h--
+	if h == 0 {
+		return out
+	}
+	var lines []string
+	if m.notesVM == m.cur.Name {
+		for _, n := range m.notes {
+			lines = append(lines, paneLines("• "+n, iw-2, styled(theme.Warn, false))...)
+		}
+	}
+	if len(lines) > h {
+		cut := len(lines) - (h - 1)
+		marker := " " + paint(fmt.Sprintf("… %d earlier", cut), theme.Faint, nil, false)
+		lines = append([]string{marker}, lines[cut:]...)
+	}
+	for _, l := range lines {
+		out = append(out, textBlock([]string{l}, iw))
+	}
+	return out
 }

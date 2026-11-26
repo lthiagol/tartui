@@ -104,19 +104,22 @@ func TestBusyShowsProgressLinesBeforeTheResult(t *testing.T) {
 	next, cmd := m.Update(key("enter"))
 	m, rest := pump(t, next.(Model), cmd, func(m Model) bool { return len(m.live) > 0 })
 
-	if m.screen != scrBusy {
-		t.Fatalf("the first progress line should arrive on the busy screen, screen=%v", m.screen)
+	if m.mode != dBusy {
+		t.Fatalf("the first progress line should arrive on the busy screen, mode=%v", m.mode)
 	}
 	if !strings.Contains(flat(m.View().Content), "still locked by a leftover process") {
 		t.Errorf("the progress line is not on the busy screen:\n%s", m.View().Content)
 	}
 
-	m, _ = pump(t, m, rest, func(m Model) bool { return m.screen == scrActions })
+	m, _ = pump(t, m, rest, func(m Model) bool { return m.mode == dActions })
 	if vm.State != "running" {
 		t.Errorf("VM state = %s, want running", vm.State)
 	}
 	if !strings.Contains(flat(m.View().Content), "Cleared the stale lock") {
 		t.Errorf("the result should keep every line as a note:\n%s", m.View().Content)
+	}
+	if !strings.Contains(flat(m.View().Content), "✓ alpha started") {
+		t.Errorf("the result should also show as a toast:\n%s", m.View().Content)
 	}
 }
 
@@ -129,7 +132,7 @@ func TestStopLeavesTheActionsOfTheStoppedVM(t *testing.T) {
 	m = send(t, m, key("enter")) // Stop: the confirm
 
 	next, cmd := m.Update(key("enter")) // Yes
-	m, rest := pump(t, next.(Model), cmd, func(m Model) bool { return m.screen == scrActions })
+	m, rest := pump(t, next.(Model), cmd, func(m Model) bool { return m.mode == dActions })
 
 	if vm.State != "stopped" {
 		t.Fatalf("VM state = %s, want stopped", vm.State)
@@ -137,8 +140,8 @@ func TestStopLeavesTheActionsOfTheStoppedVM(t *testing.T) {
 	if rest != nil {
 		t.Errorf("the finished stop asked for more work (a second read)")
 	}
-	if m.cur.State != "stopped" || strings.Join(m.actions, ",") != "Start,Back" {
-		t.Errorf("actions after stop = %v (state %s), want Start,Back", m.actions, m.cur.State)
+	if m.cur.State != "stopped" || strings.Join(m.actions, ",") != actStart {
+		t.Errorf("actions after stop = %v (state %s), want Start", m.actions, m.cur.State)
 	}
 }
 
@@ -158,8 +161,8 @@ func TestTickReadsOnlyWhenIdle(t *testing.T) {
 	m = send(t, m, key("enter")) // Stop: the confirm
 	next, _ = m.Update(key("enter"))
 	m = next.(Model) // the stop is running: it is not run here
-	if m.screen != scrBusy {
-		t.Fatalf("expected the stop to be running, screen=%v", m.screen)
+	if m.mode != dBusy {
+		t.Fatalf("expected the stop to be running, mode=%v", m.mode)
 	}
 	_, cmd = m.Update(tickMsg{})
 	if cmd != nil {
@@ -192,25 +195,25 @@ func TestEscDuringBudgetCheckCancelsTheFlow(t *testing.T) {
 
 	next, cmd := m.Update(key("enter")) // headless: the budget check starts
 	m = next.(Model)
-	if m.screen != scrBusy || !strings.Contains(flat(m.View().Content), "Checking") {
-		t.Fatalf("the budget check should show Checking, screen=%v:\n%s", m.screen, m.View().Content)
+	if m.mode != dBusy || !strings.Contains(flat(m.View().Content), "Checking") {
+		t.Fatalf("the budget check should show Checking, mode=%v:\n%s", m.mode, m.View().Content)
 	}
 
 	next, _ = m.Update(key("down")) // keys other than esc are ignored
 	m = next.(Model)
-	if m.screen != scrBusy {
-		t.Errorf("a key other than esc changed the screen to %v during the check", m.screen)
+	if m.mode != dBusy {
+		t.Errorf("a key other than esc changed the mode to %v during the check", m.mode)
 	}
 
 	next, _ = m.Update(key("esc"))
 	m = next.(Model)
-	if m.screen != scrActions {
-		t.Fatalf("esc should cancel the check, screen=%v", m.screen)
+	if m.mode != dActions {
+		t.Fatalf("esc should cancel the check, mode=%v", m.mode)
 	}
 
 	m, _ = pump(t, m, cmd, never) // the late result arrives
-	if m.screen != scrActions {
-		t.Errorf("the late check result changed the screen to %v", m.screen)
+	if m.mode != dActions {
+		t.Errorf("the late check result changed the mode to %v", m.mode)
 	}
 	if vm.State != "stopped" {
 		t.Errorf("the cancelled start changed the VM to %s", vm.State)
@@ -236,8 +239,8 @@ func TestManagerCallsWaitForTheOneInFlight(t *testing.T) {
 
 	next, cmd = m.Update(key("enter")) // Start: its check waits for the read
 	m = next.(Model)
-	if cmd != nil || m.screen != scrBusy {
-		t.Fatalf("Start should wait behind the read: cmd set=%v screen=%v", cmd != nil, m.screen)
+	if cmd != nil || m.mode != dBusy {
+		t.Fatalf("Start should wait behind the read: cmd set=%v mode=%v", cmd != nil, m.mode)
 	}
 
 	next, cmd = m.Update(read()) // the read's result starts the waiting check
@@ -245,9 +248,9 @@ func TestManagerCallsWaitForTheOneInFlight(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("the waiting check should start when the read returns")
 	}
-	m, _ = pump(t, m, cmd, func(m Model) bool { return m.screen == scrChoose })
-	if !strings.Contains(m.ch.title, "resources") {
-		t.Errorf("expected the profile prompt after the check, title=%q", m.ch.title)
+	m, _ = pump(t, m, cmd, func(m Model) bool { return m.mode == dPrompt })
+	if m.ch.step != "Profile" {
+		t.Errorf("expected the profile prompt after the check, step=%q", m.ch.step)
 	}
 }
 
@@ -261,14 +264,14 @@ func TestHostUsageOfARunningVMAppearsAfterATick(t *testing.T) {
 	next, _ := m.Update(key("enter"))
 	m = next.(Model)
 	m = send(t, m, refreshed{vms: mustList(t, m)})
-	if strings.Contains(m.View().Content, "host 12.5%") {
-		t.Fatalf("no usage was read yet, but the menu shows it:\n%s", m.View().Content)
+	if strings.Contains(m.View().Content, "12.5%") {
+		t.Fatalf("no usage was read yet, but the detail shows it:\n%s", m.View().Content)
 	}
 
 	m = send(t, m, tickMsg{})
 	view := m.View().Content
-	if !strings.Contains(view, "2 vCPU · 4.0 GiB · host 12.5% CPU, 2.0 GiB") {
-		t.Errorf("the tick should bring the host usage to the menu:\n%s", view)
+	if !strings.Contains(view, "12.5%") || !strings.Contains(view, "2.0 GiB") {
+		t.Errorf("the tick should bring the host usage to the detail:\n%s", view)
 	}
 }
 
@@ -307,10 +310,10 @@ func TestRemovedVMLeavesANoteOnTheList(t *testing.T) {
 	delete(env.VMs, "alpha")
 	m = send(t, m, tickMsg{})
 
-	if m.screen != scrList {
-		t.Fatalf("a removed VM should return to the list, screen=%v", m.screen)
+	if m.focus != focusList {
+		t.Fatalf("a removed VM should return to the list, focus=%v", m.focus)
 	}
-	if !strings.Contains(m.View().Content, "alpha was removed.") {
+	if !strings.Contains(flat(m.View().Content), "alpha was removed.") {
 		t.Errorf("the list should say alpha was removed:\n%s", m.View().Content)
 	}
 }
@@ -331,8 +334,8 @@ func TestListErrorShowsOnEveryScreen(t *testing.T) {
 		t.Errorf("actions screen misses the list error:\n%s", m.View().Content)
 	}
 	m = send(t, m, key("enter")) // Start: the profile prompt
-	if m.screen != scrChoose || !strings.Contains(flat(m.View().Content), "tart is busy") {
-		t.Errorf("prompt misses the list error (screen %v):\n%s", m.screen, m.View().Content)
+	if m.mode != dPrompt || !strings.Contains(flat(m.View().Content), "tart is busy") {
+		t.Errorf("prompt misses the list error (mode %v):\n%s", m.mode, m.View().Content)
 	}
 }
 
@@ -355,8 +358,8 @@ func TestProfileWarningsShowOnTheProfilePrompt(t *testing.T) {
 
 	m = send(t, m, key("enter")) // open alpha
 	m = send(t, m, key("enter")) // Start
-	if m.screen != scrChoose {
-		t.Fatalf("expected the profile prompt, screen=%v", m.screen)
+	if m.mode != dPrompt {
+		t.Fatalf("expected the profile prompt, mode=%v", m.mode)
 	}
 	if !strings.Contains(flat(m.View().Content), "Ignoring profile line 'medium four 6'") {
 		t.Errorf("the profile prompt should show the profiles file warning:\n%s", m.View().Content)
@@ -370,10 +373,81 @@ func TestRefusedResumeNoteShowsOnTheActions(t *testing.T) {
 	m = send(t, m, key("enter")) // open lin
 	m = send(t, m, key("enter")) // Unsuspend: refused
 
-	if m.screen != scrActions {
-		t.Fatalf("a refused resume should stay on the actions, screen=%v", m.screen)
+	if m.mode != dActions {
+		t.Fatalf("a refused resume should stay on the actions, mode=%v", m.mode)
 	}
 	if !strings.Contains(flat(m.View().Content), "this VM is a linux guest") {
 		t.Errorf("the refusal should show on the actions:\n%s", m.View().Content)
+	}
+}
+
+// TestRemovedVMLeavesALookupQueuedBehindARefreshAlone: Start is pressed while a
+// refresh is in flight, so its lookup waits behind the refresh. The refresh finds
+// the VM gone. The lookup must not open a prompt on the VM the detail moved to.
+func TestRemovedVMLeavesALookupQueuedBehindARefreshAlone(t *testing.T) {
+	env, m := sizedWith(t, 100, 30, func(env *fake.Env) {
+		env.AddVM(fake.VM{Name: "alpha", State: "stopped", CPUs: 2, MemBytes: 4 << 30})
+		env.AddVM(fake.VM{Name: "beta", State: "stopped", CPUs: 2, MemBytes: 4 << 30})
+	})
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+
+	next, read := m.Update(key("r")) // a read of the VMs, in flight
+	m = next.(Model)
+	next, _ = m.Update(key("enter")) // alpha's detail
+	m = next.(Model)
+	next, cmd := m.Update(key("enter")) // Start: its lookup waits behind the read
+	m = next.(Model)
+	if cmd != nil || m.mode != dBusy {
+		t.Fatalf("Start should wait behind the read: cmd set=%v mode=%v", cmd != nil, m.mode)
+	}
+
+	delete(env.VMs, "alpha")
+	next, cmd = m.Update(read()) // the read finds alpha gone
+	m = next.(Model)
+	m = drain(t, m, cmd) // the lookup that was waiting runs; its result must be dropped
+
+	if m.focus != focusList || m.mode != dActions {
+		t.Fatalf("a removed VM should leave the flow for the list: focus=%v mode=%v step=%q", m.focus, m.mode, m.ch.step)
+	}
+	if m.ch.step != "" {
+		t.Errorf("the queued lookup opened a %q prompt on %s", m.ch.step, m.cur.Name)
+	}
+	if !strings.Contains(flat(m.View().Content), "alpha was removed.") {
+		t.Errorf("the list should say alpha was removed:\n%s", m.View().Content)
+	}
+}
+
+// TestOpQueuedBehindARefreshReportsUnderItsOwnName: Stop is confirmed while a
+// refresh is in flight, so the operation waits behind it. The refresh finds the
+// VM gone, and the detail moves to beta. The operation's result is for alpha.
+func TestOpQueuedBehindARefreshReportsUnderItsOwnName(t *testing.T) {
+	env, m := sizedWith(t, 100, 30, twoVMs)
+	m = send(t, m, refreshed{vms: mustList(t, m)})
+
+	next, read := m.Update(key("r")) // a read of the VMs, in flight
+	m = next.(Model)
+	next, _ = m.Update(key("enter")) // alpha's detail
+	m = next.(Model)
+	next, _ = m.Update(key("enter")) // Stop: the confirm
+	m = next.(Model)
+	next, cmd := m.Update(key("enter")) // Yes: the operation waits behind the read
+	m = next.(Model)
+	if cmd != nil || m.mode != dBusy {
+		t.Fatalf("Stop should wait behind the read: cmd set=%v mode=%v", cmd != nil, m.mode)
+	}
+
+	delete(env.VMs, "alpha")
+	next, cmd = m.Update(read()) // the read finds alpha gone; the operation starts
+	m = next.(Model)
+	m = drain(t, m, cmd)
+
+	if m.op != nil || m.mode != dActions {
+		t.Fatalf("the operation should have ended: op set=%v mode=%v", m.op != nil, m.mode)
+	}
+	if !strings.Contains(flat(m.View().Content), "alpha was removed.") {
+		t.Errorf("the result should be reported for alpha:\n%s", m.View().Content)
+	}
+	if strings.Contains(flat(m.View().Content), "beta") && strings.Contains(m.toast.text, "beta") {
+		t.Errorf("the result was reported under beta: toast=%q", m.toast.text)
 	}
 }
